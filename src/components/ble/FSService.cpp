@@ -91,8 +91,14 @@ int FSService::FSCommandHandler(uint16_t connectionHandle, os_mbuf* om) {
       NRF_LOG_INFO("[FS_S] -> Read");
       auto* header = (ReadHeader*) om->om_data;
       uint16_t plen = header->pathlen;
-      if (plen > maxpathlen) { //> counts for null term
-        return -1;
+      if (plen >= maxpathlen) { // needs room for the null terminator
+        ReadResponse resp {};
+        resp.command = commands::READ_DATA;
+        resp.status = static_cast<int8_t>(LFS_ERR_NAMETOOLONG);
+        resp.chunkoff = header->chunkoff;
+        auto* response = ble_hs_mbuf_from_flat(&resp, sizeof(ReadResponse));
+        ble_gattc_notify_custom(connectionHandle, transferCharacteristicHandle, response);
+        break;
       }
       memcpy(filepath, header->pathstr, plen);
       filepath[plen] = 0; // Copy and null terminate string
@@ -102,20 +108,44 @@ int FSService::FSCommandHandler(uint16_t connectionHandle, os_mbuf* om) {
       resp.status = 0x01;
       resp.chunkoff = header->chunkoff;
       int res = fs.Stat(filepath, &info);
-      if (res == LFS_ERR_NOENT && info.type != LFS_TYPE_DIR) {
+      bool fileOpened = false;
+      if (res == 0 && info.type == LFS_TYPE_REG) {
+        res = fs.FileOpen(&f, filepath, LFS_O_RDONLY);
+        fileOpened = res == 0;
+      } else if (res == 0) {
+        res = LFS_ERR_ISDIR;
+      }
+      if (res == 0) {
+        // FileSeek returns the resulting absolute offset; only negative values are errors.
+        const int seekResult = fs.FileSeek(&f, header->chunkoff);
+        if (seekResult < 0) {
+          res = seekResult;
+        }
+      }
+      if (res == 0) {
+        resp.chunklen = std::min(header->chunksize, info.size); // TODO add mtu somehow
+        resp.totallen = info.size;
+        if (resp.chunklen > 0) {
+          uint8_t fileData[resp.chunklen] = {0};
+          const int readResult = fs.FileRead(&f, fileData, resp.chunklen);
+          if (readResult < 0) {
+            res = readResult;
+          } else {
+            resp.chunklen = static_cast<uint32_t>(readResult);
+            om = ble_hs_mbuf_from_flat(&resp, sizeof(ReadResponse));
+            os_mbuf_append(om, fileData, resp.chunklen);
+          }
+        } else {
+          om = ble_hs_mbuf_from_flat(&resp, sizeof(ReadResponse));
+        }
+      }
+      if (res != 0) {
         resp.status = (int8_t) res;
         resp.chunklen = 0;
         resp.totallen = 0;
         om = ble_hs_mbuf_from_flat(&resp, sizeof(ReadResponse));
-      } else {
-        resp.chunklen = std::min(header->chunksize, info.size); // TODO add mtu somehow
-        resp.totallen = info.size;
-        fs.FileOpen(&f, filepath, LFS_O_RDONLY);
-        fs.FileSeek(&f, header->chunkoff);
-        uint8_t fileData[resp.chunklen] = {0};
-        resp.chunklen = fs.FileRead(&f, fileData, resp.chunklen);
-        om = ble_hs_mbuf_from_flat(&resp, sizeof(ReadResponse));
-        os_mbuf_append(om, fileData, resp.chunklen);
+      }
+      if (fileOpened) {
         fs.FileClose(&f);
       }
 
@@ -130,27 +160,48 @@ int FSService::FSCommandHandler(uint16_t connectionHandle, os_mbuf* om) {
       resp.status = 0x01;
       resp.chunkoff = header->chunkoff;
       int res = fs.Stat(filepath, &info);
-      if (res == LFS_ERR_NOENT && info.type != LFS_TYPE_DIR) {
+      bool fileOpened = false;
+      if (res == 0 && info.type == LFS_TYPE_REG) {
+        res = fs.FileOpen(&f, filepath, LFS_O_RDONLY);
+        fileOpened = res == 0;
+      } else if (res == 0) {
+        res = LFS_ERR_ISDIR;
+      }
+      if (res == 0) {
+        // FileSeek returns the resulting absolute offset; only negative values are errors.
+        const int seekResult = fs.FileSeek(&f, header->chunkoff);
+        if (seekResult < 0) {
+          res = seekResult;
+        }
+      }
+      os_mbuf* om;
+      if (res == 0) {
+        resp.chunklen = std::min(header->chunksize, info.size); // TODO add mtu somehow
+        resp.totallen = info.size;
+        if (resp.chunklen > 0) {
+          uint8_t fileData[resp.chunklen] = {0};
+          const int readResult = fs.FileRead(&f, fileData, resp.chunklen);
+          if (readResult < 0) {
+            res = readResult;
+          } else {
+            resp.chunklen = static_cast<uint32_t>(readResult);
+            om = ble_hs_mbuf_from_flat(&resp, sizeof(ReadResponse));
+            os_mbuf_append(om, fileData, resp.chunklen);
+          }
+        } else {
+          resp.chunklen = 0;
+          om = ble_hs_mbuf_from_flat(&resp, sizeof(ReadResponse));
+        }
+      }
+      if (res != 0) {
         resp.status = (int8_t) res;
         resp.chunklen = 0;
         resp.totallen = 0;
-      } else {
-        resp.chunklen = std::min(header->chunksize, info.size); // TODO add mtu somehow
-        resp.totallen = info.size;
-        fs.FileOpen(&f, filepath, LFS_O_RDONLY);
-        fs.FileSeek(&f, header->chunkoff);
-      }
-      os_mbuf* om;
-      if (resp.chunklen > 0) {
-        uint8_t fileData[resp.chunklen] = {0};
-        resp.chunklen = fs.FileRead(&f, fileData, resp.chunklen);
-        om = ble_hs_mbuf_from_flat(&resp, sizeof(ReadResponse));
-        os_mbuf_append(om, fileData, resp.chunklen);
-      } else {
-        resp.chunklen = 0;
         om = ble_hs_mbuf_from_flat(&resp, sizeof(ReadResponse));
       }
-      fs.FileClose(&f);
+      if (fileOpened) {
+        fs.FileClose(&f);
+      }
       ble_gattc_notify_custom(connectionHandle, transferCharacteristicHandle, om);
       break;
     }
@@ -158,13 +209,20 @@ int FSService::FSCommandHandler(uint16_t connectionHandle, os_mbuf* om) {
       NRF_LOG_INFO("[FS_S] -> Write");
       auto* header = (WriteHeader*) om->om_data;
       uint16_t plen = header->pathlen;
-      if (plen > maxpathlen) { //> counts for null term
-        return -1;             // TODO make this actually return a BLE notif
+      if (plen >= maxpathlen) { // needs room for the null terminator
+        WriteResponse resp {};
+        resp.command = commands::WRITE_PACING;
+        resp.status = static_cast<int8_t>(LFS_ERR_NAMETOOLONG);
+        resp.offset = header->offset;
+        resp.freespace = 0;
+        auto* response = ble_hs_mbuf_from_flat(&resp, sizeof(WriteResponse));
+        ble_gattc_notify_custom(connectionHandle, transferCharacteristicHandle, response);
+        break;
       }
       memcpy(filepath, header->pathstr, plen);
       filepath[plen] = 0; // Copy and null terminate string
       fileSize = header->totalSize;
-      WriteResponse resp;
+      WriteResponse resp {};
       resp.command = commands::WRITE_PACING;
       resp.offset = header->offset;
       resp.modTime = 0;
@@ -172,7 +230,9 @@ int FSService::FSCommandHandler(uint16_t connectionHandle, os_mbuf* om) {
       int res = fs.FileOpen(&f, filepath, LFS_O_RDWR | LFS_O_CREAT);
       if (res == 0) {
         fs.FileClose(&f);
-        resp.status = (res == 0) ? 0x01 : (int8_t) res;
+        resp.status = 0x01;
+      } else {
+        resp.status = static_cast<int8_t>(res);
       }
       resp.freespace = std::min(fs.getSize() - (fs.GetFSSize() * fs.getBlockSize()), fileSize - header->offset);
       auto* om = ble_hs_mbuf_from_flat(&resp, sizeof(WriteResponse));
@@ -182,9 +242,10 @@ int FSService::FSCommandHandler(uint16_t connectionHandle, os_mbuf* om) {
     case commands::WRITE_DATA: {
       NRF_LOG_INFO("[FS_S] -> WriteData");
       auto* header = (WritePacing*) om->om_data;
-      WriteResponse resp;
+      WriteResponse resp {};
       resp.command = commands::WRITE_PACING;
       resp.offset = header->offset;
+      resp.status = 0x01;
       int res = 0;
 
       if (!(res = fs.FileOpen(&f, filepath, LFS_O_RDWR | LFS_O_CREAT))) {
@@ -249,51 +310,78 @@ int FSService::FSCommandHandler(uint16_t connectionHandle, os_mbuf* om) {
       resp.modification_time = 0;
       int res = fs.DirOpen(path, &dir);
       if (res != 0) {
-        resp.status = (int8_t) res;
-        auto* om = ble_hs_mbuf_from_flat(&resp, sizeof(ListDirResponse));
-        ble_gattc_notify_custom(connectionHandle, transferCharacteristicHandle, om);
+        resp.status = static_cast<int8_t>(res);
+        auto* response = ble_hs_mbuf_from_flat(&resp, sizeof(ListDirResponse));
+        ble_gattc_notify_custom(connectionHandle, transferCharacteristicHandle, response);
         break;
-      };
-      while (fs.DirRead(&dir, &info)) {
-        resp.totalentries++;
       }
-      fs.DirRewind(&dir);
+
+      bool listDirFailed = false;
       while (true) {
         res = fs.DirRead(&dir, &info);
-        if (res <= 0) {
+        if (res < 0) {
+          listDirFailed = true;
           break;
         }
-        switch (info.type) {
-          case LFS_TYPE_REG: {
-            resp.flags = 0;
-            resp.file_size = info.size;
-            break;
-          }
-          case LFS_TYPE_DIR: {
-            resp.flags = 1;
-            resp.file_size = 0;
-            break;
-          }
+        if (res == 0) {
+          break;
         }
-
-        // strcpy(resp.path, info.name);
-        resp.path_length = strlen(info.name);
-        auto* om = ble_hs_mbuf_from_flat(&resp, sizeof(ListDirResponse));
-        os_mbuf_append(om, info.name, resp.path_length);
-        ble_gattc_notify_custom(connectionHandle, transferCharacteristicHandle, om);
-        /*
-         * Todo Figure out how to know when the previous Notify was TX'd
-         * For now just delay 100ms to make sure that the data went out...
-         */
-        vTaskDelay(100); // Allow stuff to actually go out over the BLE conn
-        resp.entry++;
+        resp.totalentries++;
       }
-      assert(fs.DirClose(&dir) == 0);
+
+      if (!listDirFailed) {
+        res = fs.DirRewind(&dir);
+        if (res < 0) {
+          listDirFailed = true;
+        }
+      }
+
+      if (!listDirFailed) {
+        while (true) {
+          res = fs.DirRead(&dir, &info);
+          if (res < 0) {
+            listDirFailed = true;
+            break;
+          }
+          if (res == 0) {
+            break;
+          }
+          switch (info.type) {
+            case LFS_TYPE_REG: {
+              resp.flags = 0;
+              resp.file_size = info.size;
+              break;
+            }
+            case LFS_TYPE_DIR: {
+              resp.flags = 1;
+              resp.file_size = 0;
+              break;
+            }
+          }
+
+          // strcpy(resp.path, info.name);
+          resp.path_length = strlen(info.name);
+          auto* response = ble_hs_mbuf_from_flat(&resp, sizeof(ListDirResponse));
+          os_mbuf_append(response, info.name, resp.path_length);
+          ble_gattc_notify_custom(connectionHandle, transferCharacteristicHandle, response);
+          /*
+           * Todo Figure out how to know when the previous Notify was TX'd
+           * For now just delay 100ms to make sure that the data went out...
+           */
+          vTaskDelay(100); // Allow stuff to actually go out over the BLE conn
+          resp.entry++;
+        }
+      }
+
+      fs.DirClose(&dir);
       resp.file_size = 0;
       resp.path_length = 0;
       resp.flags = 0;
-      auto* om = ble_hs_mbuf_from_flat(&resp, sizeof(ListDirResponse));
-      ble_gattc_notify_custom(connectionHandle, transferCharacteristicHandle, om);
+      if (listDirFailed) {
+        resp.status = static_cast<int8_t>(res);
+      }
+      auto* response = ble_hs_mbuf_from_flat(&resp, sizeof(ListDirResponse));
+      ble_gattc_notify_custom(connectionHandle, transferCharacteristicHandle, response);
       break;
     }
     case commands::MOVE: {
@@ -328,17 +416,50 @@ void FSService::prepareReadDataResp(ReadHeader* header, ReadResponse* resp) {
   resp->status = 0x01;
   struct lfs_info info = {};
   int res = fs.Stat(filepath, &info);
-  if (res == LFS_ERR_NOENT && info.type != LFS_TYPE_DIR) {
-    resp->status = 0x03;
+  if (res != 0 || info.type != LFS_TYPE_REG) {
+    if (res == LFS_ERR_NOENT) {
+      resp->status = 0x03;
+    } else if (res == 0) {
+      resp->status = (int8_t) LFS_ERR_ISDIR;
+    } else {
+      resp->status = (int8_t) res;
+    }
     resp->chunklen = 0;
     resp->totallen = 0;
-  } else {
-    lfs_file f;
-    resp->chunklen = std::min(header->chunksize, info.size);
-    resp->totallen = info.size;
-    fs.FileOpen(&f, filepath, LFS_O_RDONLY);
-    fs.FileSeek(&f, header->chunkoff);
-    resp->chunklen = fs.FileRead(&f, resp->chunk, resp->chunklen);
-    fs.FileClose(&f);
+    return;
   }
+
+  lfs_file f;
+  res = fs.FileOpen(&f, filepath, LFS_O_RDONLY);
+  if (res != 0) {
+    resp->status = (int8_t) res;
+    resp->chunklen = 0;
+    resp->totallen = 0;
+    return;
+  }
+
+  const int seekResult = fs.FileSeek(&f, header->chunkoff);
+  if (seekResult < 0) {
+    resp->status = (int8_t) seekResult;
+    resp->chunklen = 0;
+    resp->totallen = 0;
+    fs.FileClose(&f);
+    return;
+  }
+
+  resp->chunklen = std::min(header->chunksize, info.size);
+  resp->totallen = info.size;
+  if (resp->chunklen > 0) {
+    const int readResult = fs.FileRead(&f, resp->chunk, resp->chunklen);
+    if (readResult < 0) {
+      resp->status = (int8_t) readResult;
+      resp->chunklen = 0;
+      resp->totallen = 0;
+    } else {
+      resp->chunklen = static_cast<uint32_t>(readResult);
+    }
+  } else {
+    resp->chunklen = 0;
+  }
+  fs.FileClose(&f);
 }

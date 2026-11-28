@@ -44,11 +44,11 @@ NimbleController::NimbleController(Pinetime::System::SystemTask& systemTask,
     currentTimeService {dateTimeController},
     batteryInformationService {batteryController},
     immediateAlertService {systemTask, notificationManager},
-    heartRateService {*this, heartRateController},
+    heartRateService {*this, bleController, heartRateController},
 #ifdef ELIXIR_HR_STUDY
     elixirHrStudyService {*this, heartRateController},
 #endif
-    motionService {*this, motionController},
+    motionService {*this, bleController, motionController},
     fsService {systemTask, fs},
     serviceDiscovery({&currentTimeClient, &alertNotificationClient}) {
 }
