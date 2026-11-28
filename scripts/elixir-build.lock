@@ -1,0 +1,19 @@
+# Pinned release builder and image tool for ElixirTime normal/study builds.
+# This is intentionally a plain shell-assignment file so the build and
+# verification scripts share one reviewed identity. Do not substitute a tag,
+# the local elixirtime-build image, or the bundled source tools/mcuboot copy.
+ELIXIR_BUILDER_REFERENCE="infinitime/infinitime-build@sha256:6b985250defd10af1e14a7b3e64ee9ce9e2320ac0b58c07804b733d63a76fcd3"
+ELIXIR_BUILDER_IMAGE_ID="sha256:0ac74ef49086013ccd7a53a97cad1d317ae25557664c99ad56fc0c21713dc49d"
+ELIXIR_BUILDER_PLATFORM="linux/amd64"
+ELIXIR_BUILDER_SOURCE_TAG="sha-f882df9"
+ELIXIR_BUILDER_SOURCE_COMMIT="f882df9544303247712829371831851d2ae5c5ef"
+ELIXIR_BUILDER_GCC_PATH="/opt/gcc-arm-none-eabi-10.3-2021.10"
+ELIXIR_BUILDER_SDK_PATH="/opt/nRF5_SDK_15.3.0_59ac345"
+ELIXIR_BUILDER_GCC_VERSION="arm-none-eabi-gcc (GNU Arm Embedded Toolchain 10.3-2021.10) 10.3.1 20210824 (release)"
+ELIXIR_BUILDER_CMAKE_VERSION="3.22.1"
+ELIXIR_BUILDER_MAKE_VERSION="4.3"
+ELIXIR_BUILDER_PYTHON_VERSION="3.10.12"
+ELIXIR_BUILDER_NRFUTIL_VERSION="0.5.3.post16"
+ELIXIR_BUILDER_IMGTOOL_PATH="/opt/mcuboot/scripts/imgtool.py"
+ELIXIR_BUILDER_IMGTOOL_SHA256="93b262777a50359b34d67431c9613c3b9d6507c5e7ba720d07c2d2f1e10a767b"
+ELIXIR_BUILDER_MCUBOOT_COMMIT="cf5810201c84d6e266aeda2abdab80854066ac08"

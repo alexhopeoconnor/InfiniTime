@@ -3,136 +3,86 @@ name: CI
 # Run this workflow whenever the build may be affected
 on:
   push:
-    branches: [ main, firmware/elixir-time ]
+    branches: [ main, firmware/elixir-time, maintenance/release-1.16.13 ]
     paths-ignore:
       - 'doc/**'
       - '**.md'
   pull_request:
-    branches: [ main, firmware/elixir-time ]
+    branches: [ main, firmware/elixir-time, maintenance/release-1.16.13 ]
     paths-ignore:
       - 'doc/**'
       - '**.md'
 
+env:
+  # Immutable amd64 builder recorded in scripts/elixir-build.lock.
+  RELEASE_BUILDER: infinitime/infinitime-build@sha256:6b985250defd10af1e14a7b3e64ee9ce9e2320ac0b58c07804b733d63a76fcd3
+
 jobs:
   build-firmware:
+    # Host runner: the release script uses Docker so the same pinned builder,
+    # provenance, and verifier are exercised locally and in CI.
     runs-on: ubuntu-22.04
-    container:
-      image: infinitime/infinitime-build
     outputs:
       text_size: ${{ steps.output-sizes.outputs.text_size }}
       data_size: ${{ steps.output-sizes.outputs.data_size }}
       bss_size: ${{ steps.output-sizes.outputs.bss_size }}
-      firmware_artifact: ${{ steps.upload-firmware.outputs.artifact-id }}
-      resources_artifact: ${{ steps.upload-resources.outputs.artifact-id }}
-    env:
-      # InfiniTime sources are downloaded to the current directory.
-      # Override SOURCES_DIR in build.sh
-      SOURCES_DIR: .
     steps:
       - name: Checkout source files
         uses: actions/checkout@v3
         with:
           submodules: recursive
-      - name: Install resource build dependencies
-        run:  |
-          apt-get update
-          apt-get -y install --no-install-recommends python3-pil
-      - name: Build
+      - name: Run release checks
+        shell: bash
+        run: bash tests/test-release.sh
+      - name: Build and verify normal release
         shell: bash
         run: |
-          git config --global --add safe.directory /__w/InfiniTime/InfiniTime
-          /opt/build.sh all
+          scripts/elixir-build.sh --profile normal \
+            --build-dir "$RUNNER_TEMP/pinetime-release" --jobs 4
+          scripts/elixir-release-verify.sh --profile normal \
+            "$RUNNER_TEMP/pinetime-release/release/pinetime-mcuboot-app-dfu-"*.zip
       - name: Output build size
         id: output-sizes
         shell: bash
         run: |
-          . /opt/build.sh
-          .github/workflows/getSize.sh "$BUILD_DIR"/src/pinetime-app-*.out >> $GITHUB_OUTPUT
-      # Unzip the package because Upload Artifact will zip up the files
-      - name: Unzip DFU package
-        run: unzip ./build/output/pinetime-mcuboot-app-dfu-*.zip -d ./build/output/pinetime-mcuboot-app-dfu
+          docker run --rm -v "$RUNNER_TEMP/pinetime-release/release:/release:ro" \
+            --entrypoint bash "$RELEASE_BUILDER" -lc \
+            '/opt/gcc-arm-none-eabi-10.3-2021.10/bin/arm-none-eabi-size /release/pinetime-mcuboot-app-*.out | tail -n1' \
+            > "$RUNNER_TEMP/size.txt"
+          read -r text data bss _ < "$RUNNER_TEMP/size.txt"
+          echo "text_size=$text" >> "$GITHUB_OUTPUT"
+          echo "data_size=$data" >> "$GITHUB_OUTPUT"
+          echo "bss_size=$bss" >> "$GITHUB_OUTPUT"
       - name: Set ref_name, but replace slashes with dashes.
         shell: bash
         env:
           ref_name: ${{ github.head_ref || github.ref_name }}
-        run: echo "REF_NAME=${ref_name//\//-}" >> $GITHUB_ENV
-      - name: Upload DFU artifacts
+        run: echo "REF_NAME=${ref_name//\//-}" >> "$GITHUB_ENV"
+      - name: Stage verified release bundle
+        shell: bash
+        run: |
+          mkdir -p verified-release
+          cp -a "$RUNNER_TEMP/pinetime-release/release/." verified-release/
+      - name: Upload verified release bundle
         uses: actions/upload-artifact@v4
         with:
-          name: InfiniTime DFU ${{ env.REF_NAME }}
-          path: ./build/output/pinetime-mcuboot-app-dfu/*
-      - name: Upload MCUBoot image artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: InfiniTime MCUBoot image ${{ env.REF_NAME }}
-          path: ./build/output/pinetime-mcuboot-app-image-*.bin
-      - name: Upload standalone ELF artifacts
-        uses: actions/upload-artifact@v4
-        id: upload-firmware
-        with:
-          name: InfiniTime image ${{ env.REF_NAME }}
-          path: ./build/output/src/pinetime-app-*.out
-      - name: Upload resources artifacts
-        uses: actions/upload-artifact@v4
-        id: upload-resources
-        with:
-          name: InfiniTime resources ${{ env.REF_NAME }}
-          path: ./build/output/infinitime-resources-*.zip
-
-  build-simulator:
-    runs-on: ubuntu-22.04
-    steps:
-    - name: Install SDL2 and libpng development package
-      run:  |
-        sudo apt-get update
-        sudo apt-get -y install libsdl2-dev libpng-dev
-
-    - name: Install Ninja
-      run:  |
-        sudo apt-get -y install ninja-build
-
-    - name: Install lv_font_conv
-      run:
-        npm i -g lv_font_conv@1.5.2
-
-    - name: Checkout source files
-      uses: actions/checkout@v3
-      with:
-        submodules: recursive
-
-    - name: Get InfiniSim repo
-      run:  |
-        git clone https://github.com/InfiniTimeOrg/InfiniSim.git --depth 1 --branch main
-        git -C InfiniSim submodule update --init lv_drivers
-
-    - name: CMake
-      # disable BUILD_RESOURCES as this is already done when building the firmware
-      run:  |
-        cmake -G Ninja -S InfiniSim -B build_lv_sim -DInfiniTime_DIR="${PWD}" -DBUILD_RESOURCES=OFF
-
-    - name: Build simulator executable
-      run:  |
-        cmake --build build_lv_sim
-
-    - name: Upload simulator executable
-      uses: actions/upload-artifact@v4
-      with:
-        name: infinisim-${{ env.REF_NAME }}
-        path: build_lv_sim/infinisim
+          name: ElixirTime release bundle ${{ env.REF_NAME }}
+          path: verified-release/*
 
   get-base-ref-size:
+    # Diagnostic only. Its cache and comparison are not release acceptance;
+    # the acceptance path is build-firmware -> elixir-release-verify.sh.
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-22.04
     container:
-      image: infinitime/infinitime-build
+      image: infinitime/infinitime-build@sha256:6b985250defd10af1e14a7b3e64ee9ce9e2320ac0b58c07804b733d63a76fcd3
     outputs:
       text_size: ${{ steps.output-sizes.outputs.text_size }}
       data_size: ${{ steps.output-sizes.outputs.data_size }}
       bss_size: ${{ steps.output-sizes.outputs.bss_size }}
     env:
-      # InfiniTime sources are downloaded to the current directory.
-      # Override SOURCES_DIR in build.sh
-      SOURCES_DIR: .
+      TOOLS_DIR: /opt
+      GCC_ARM_PATH: gcc-arm-none-eabi-10.3-2021.10
     steps:
     - name: Checkout current base branch files
       uses: actions/checkout@v3
@@ -145,31 +95,45 @@ jobs:
       run: |
         # Fix for "detected dubious ownership in repository at '/__w/InfiniTime/InfiniTime'"
         git config --global --add safe.directory /__w/InfiniTime/InfiniTime
-        echo base_sha=$(git rev-parse HEAD) >> $GITHUB_OUTPUT
+        echo "base_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
-    - name: Cache build
+    - name: Cache diagnostic build
       id: cache-build
       uses: actions/cache@v3
       with:
         path: ./build
-        key: build-files-${{ steps.get-base-sha.outputs.base_sha }}
+        key: diagnostic-base-build-${{ steps.get-base-sha.outputs.base_sha }}
 
     - if: ${{ steps.cache-build.outputs.cache-hit != 'true' }}
-      name: Build
+      name: Configure base application
       shell: bash
-      # Only pinetime-app target is needed, but post_build.sh fails
-      run: /opt/build.sh all
+      run: |
+        # Base branches may use the bundled tools/mcuboot tree. It is tracked,
+        # so this fallback only applies to an incomplete checkout; provide the
+        # pinned builder's copy without changing tracked files.
+        mkdir -p tools
+        if [ ! -e tools/mcuboot ]; then
+          ln -s /opt/mcuboot/scripts tools/mcuboot
+        fi
+        cmake -G "Unix Makefiles" -S . -B build \
+          -DCMAKE_BUILD_TYPE=Release \
+          -DARM_NONE_EABI_TOOLCHAIN_PATH=/opt/gcc-arm-none-eabi-10.3-2021.10 \
+          -DNRF5_SDK_PATH=/opt/nRF5_SDK_15.3.0_59ac345 \
+          -DBUILD_DFU=ON \
+          -DBUILD_RESOURCES=OFF \
+          -DELIXIR_HR_STUDY=OFF \
+          -DMCUBOOT_IMGTOOL_PATH=/opt/mcuboot/scripts/imgtool.py
+        cmake --build build --target pinetime-mcuboot-app --parallel 4
 
-    - name: Output build size
+    - name: Output diagnostic build size
       id: output-sizes
       shell: bash
       run: |
-        . /opt/build.sh
-        .github/workflows/getSize.sh "$BUILD_DIR"/src/pinetime-app-*.out >> $GITHUB_OUTPUT
+        .github/workflows/getSize.sh "$PWD"/build/src/pinetime-mcuboot-app-*.out >> "$GITHUB_OUTPUT"
 
   compare-build-size:
     if: github.event_name == 'pull_request'
-    name: 'Compare build size'
+    name: 'Diagnostic build size comparison'
     needs: [build-firmware, get-base-ref-size]
     runs-on: ubuntu-latest
     steps:
@@ -180,14 +144,6 @@ jobs:
         DATA_SIZE=${{ needs.build-firmware.outputs.data_size }}
         BSS_SIZE=${{ needs.build-firmware.outputs.bss_size }}
 
-        echo "text_size=$TEXT_SIZE"
-        echo "data_size=$DATA_SIZE"
-        echo "bss_size=$BSS_SIZE"
-
-        echo "text_size=$TEXT_SIZE" >> $GITHUB_OUTPUT
-        echo "data_size=$DATA_SIZE" >> $GITHUB_OUTPUT
-        echo "bss_size=$BSS_SIZE" >> $GITHUB_OUTPUT
-
         TEXT_SIZE_BASE=${{ needs.get-base-ref-size.outputs.text_size }}
         DATA_SIZE_BASE=${{ needs.get-base-ref-size.outputs.data_size }}
         BSS_SIZE_BASE=${{ needs.get-base-ref-size.outputs.bss_size }}
@@ -196,25 +152,21 @@ jobs:
         DATA_SIZE_DIFF=$((DATA_SIZE - DATA_SIZE_BASE))
         BSS_SIZE_DIFF=$((BSS_SIZE - BSS_SIZE_BASE))
 
-        echo "text_diff=$TEXT_SIZE_DIFF"
-        echo "data_diff=$DATA_SIZE_DIFF"
-        echo "bss_diff=$BSS_SIZE_DIFF"
-
-        echo "text_diff=$TEXT_SIZE_DIFF" >> $GITHUB_OUTPUT
-        echo "data_diff=$DATA_SIZE_DIFF" >> $GITHUB_OUTPUT
-        echo "bss_diff=$BSS_SIZE_DIFF" >> $GITHUB_OUTPUT
+        echo "text_diff=$TEXT_SIZE_DIFF" >> "$GITHUB_OUTPUT"
+        echo "data_diff=$DATA_SIZE_DIFF" >> "$GITHUB_OUTPUT"
+        echo "bss_diff=$BSS_SIZE_DIFF" >> "$GITHUB_OUTPUT"
 
     - name: Write comment information to files
       run: |
         tee comment << EOF
-        Build size and comparison to ${{ github.base_ref }}:
+        Diagnostic build size and comparison to ${{ github.base_ref }}:
         | Section | Size | Difference |
         | ------- | ---- | ---------- |
         | text    | ${{ needs.build-firmware.outputs.text_size }}B | ${{ steps.output-sizes-diff.outputs.text_diff }}B |
         | data    | ${{ needs.build-firmware.outputs.data_size }}B | ${{ steps.output-sizes-diff.outputs.data_diff }}B |
         | bss     | ${{ needs.build-firmware.outputs.bss_size }}B  | ${{ steps.output-sizes-diff.outputs.bss_diff }}B  |
 
-        [Run in InfiniEmu](https://infiniemu.pipe01.net/?firmware=artifact://${{ github.repository }}/${{ needs.build-firmware.outputs.firmware_artifact }}&resources=artifact://${{ github.repository }}/${{ needs.build-firmware.outputs.resources_artifact }})
+        Release acceptance is the verified release-bundle artifact, not this size table.
         EOF
 
     - name: Upload comment

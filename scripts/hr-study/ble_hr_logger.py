@@ -60,7 +60,8 @@ def utc_now() -> str:
 
 class JsonlWriter:
   def __init__(self, path: Path) -> None:
-    self._file = path.open("x", encoding="utf-8")
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    self._file = os.fdopen(descriptor, "w", encoding="utf-8")
 
   def write(self, event: dict[str, Any]) -> None:
     timestamp = utc_now()
