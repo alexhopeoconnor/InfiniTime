@@ -7,7 +7,9 @@ tag, with `upstream` kept as the official repository remote.
 The device continues to use the established InfiniTime BLE device identity for
 phone compatibility. Its standard Device Information **software revision** is
 `ElixirTime`, while this corrected baseline's firmware revision is `1.16.12`; the Terminal watch face
-identifies the customised firmware as `elixir@time`. These independent,
+identifies the customised firmware as `elixir@time`. Normal release candidate
+`1.16.13` retains the corrected baseline; `1.16.12` remains the archived study
+reference. These independent,
 visible identifiers make a successful custom flash distinguishable from an
 upstream `1.16.1` image.
 
@@ -317,10 +319,10 @@ The current known-good workflow is:
 
 itd_run=/tmp/elixir-itd
 itd_cfg=/tmp/elixir-itd-config
-# Use the same build directory passed as BUILD_DIR to the container build.
+# Use the completed fresh external directory from scripts/elixir-build.sh.
+: "${release_build:?Set release_build to the completed normal build directory}"
 version="$(sed -nE 's/^project\(pinetime VERSION ([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' CMakeLists.txt)"
-build_dir="$PWD/build/ui-${version}"
-archive="$build_dir/src/pinetime-mcuboot-app-dfu-${version}.zip"
+archive="$release_build/release/pinetime-mcuboot-app-dfu-${version}.zip"
 
 ./scripts/hr-study/prepare-helper.sh
 
@@ -329,7 +331,7 @@ ELIXIR_DFU_ONLY=1 XDG_CONFIG_HOME="$itd_cfg" "$itd_run/itd"
 
 # In a second terminal, first prove the live connection and package.
 XDG_CONFIG_HOME="$itd_cfg" "$itd_run/itctl" --socket-path "$itd_run/itd.sock" firmware version
-./scripts/elixir-release-verify.sh "$archive"
+./scripts/elixir-release-verify.sh --profile normal "$archive"
 
 # Send only the application ZIP. Do not interrupt the roughly nine-minute transfer.
 XDG_CONFIG_HOME="$itd_cfg" "$itd_run/itctl" --socket-path "$itd_run/itd.sock" \
@@ -375,3 +377,64 @@ merge or rebase onto the desired upstream tag, build both targets, inspect the
 feature and settings changes, then merge the tested result back into
 `firmware/elixir-time`. Keep ElixirTime-specific changes small, concentrated
 in registries and clearly commented patches; do not edit generated files.
+
+## Normal release candidate
+
+The release preparation branch consolidates the corrected baseline and helper
+maintenance onto the product ancestry. `main` remains an independent upstream
+mirror. See [branches](branches.md) and the exact [upstream disposition
+record](elixir-upstream.md); multiple-alarm storage migration, compiler upgrades
+and extra watch faces are deferred.
+
+The normal build uses the baseline estimator with `ELIXIR_HR_STUDY=OFF`,
+Release mode and the recorded GCC 10.3/SDK 15.3 toolchain. Use a fresh output
+directory outside the source checkout so a previous study CMake cache cannot
+affect the release:
+
+```sh
+release_build="$(mktemp -d /tmp/elixirtime-1.16.13-normal.XXXXXX)"
+./scripts/elixir-build.sh --profile normal --build-dir "$release_build"
+./scripts/elixir-release-verify.sh --profile normal \
+  "$release_build/release/pinetime-mcuboot-app-dfu-1.16.13.zip"
+bash tests/test-release.sh
+```
+
+For the role-separated private archive, keep provenance and CMakeCache beside
+the application files and pass the recovery directory explicitly:
+
+```sh
+candidate="$HOME/Documents/dev-share/pinetime/firmware/elixirtime-1.16.13-rc1"
+./scripts/elixir-release-verify.sh --profile normal \
+  --artifacts-dir "$candidate/application" \
+  --recovery-artifacts-dir "$candidate/recovery-build" \
+  "$candidate/application/pinetime-mcuboot-app-dfu-1.16.13.zip"
+```
+
+The build/verifier records source and submodule identities, explicit build
+configuration, builder/tool identities and output hashes. The bundled MCUboot source remains
+tracked; normal builds explicitly use the locked builder imgtool and compare
+its output with the bundled implementation during candidate acceptance. Only the verified
+application ZIP is eligible for OTA. Recovery is built and integrity-checked
+but is not flashed. Keep application and recovery evidence separately in the
+private candidate directory. A candidate record must distinguish built,
+flashed, installed-version-confirmed, on-watch-validated and battery-accepted.
+
+The completed comparison archive is at
+`$HOME/Documents/dev-share/pinetime/study-sessions/archive/2026-11-28-hr-comparison/`.
+It retains original JSONL filenames and contents, manual sidecars, an indexed
+summary, a new checksum manifest and historical manifests. New bounded
+sessions still write to `study-sessions/`. Raw observations and local logs
+must not be committed or included in CI artifacts.
+
+For a normal-wear trial, deliberately select the daily settings on the watch:
+one-minute HR sampling, AOD off, medium brightness and a 15-second screen
+timeout are the initial recommendation. Existing choices survive OTA,
+including the study's 30-second interval; do not silently reset them. Factory
+HR remains Off. Five-minute sampling can reduce sensor time but readings
+remain unavailable after the existing two-minute expiry.
+
+Record 24–48 hours of wear with actual battery percentages/times, companion
+use, charging interruptions and unusual behavior. Compare similar usage and
+charge ranges, reporting limitations. No battery improvement or acceptable
+runtime is established by compilation or by a short HR study. Power-related
+changes require a new identified candidate and affected validation.

@@ -2,7 +2,10 @@
 
 ## Scope and priorities
 
-Work on `firmware/elixir-time`, whose base is upstream InfiniTime `1.16.1`.
+The product branch is `firmware/elixir-time`, based on upstream InfiniTime
+`1.16.1`. Prepare releases on an ordinary `maintenance/release-*` branch in
+the existing checkout, then integrate only after device and battery acceptance.
+Do not create or use Git worktrees without explicit user approval.
 The current product priorities are, in order:
 
 1. The visual design and usability of the Terminal watch face.
@@ -167,3 +170,27 @@ Before an OTA, all of the following are mandatory:
 Never flash a bootloader, recovery image, resource package, or arbitrary
 archive as part of normal ElixirTime iteration. Physical recovery requires SWD
 pogo pins and a compatible programmer.
+
+## Normal release preparation
+
+Keep the corrected baseline estimator and the complete persisted settings
+layout. PPGv2 remains on its research branch. Use `scripts/elixir-build.sh`
+with an explicit `normal` profile and a fresh output directory, followed by
+`scripts/elixir-release-verify.sh --profile normal` against the exact
+application ZIP. Normal builds must be Release with study telemetry OFF.
+Use the recorded builder/toolchain shared with CI; retain source, submodule,
+configuration, tool and artifact identities. Build application and MCUboot
+recovery targets explicitly, keeping recovery outputs separate. Never flash
+recovery as part of this workflow. Run `bash tests/test-release.sh`.
+
+Read `doc/elixir-upstream.md` for the reviewed upstream snapshot and excluded
+features. Raw studies, manual counts, battery observations and device logs
+remain private under `dev-share/pinetime`. Preserve historical manifests and
+all raw data when archiving. Never alter the shared dev-share parent permissions.
+
+A successful build is not device acceptance. Obtain current OTA prerequisites,
+query the installed version afresh after transfer, and obtain explicit
+on-watch firmware validation. Normal-wear battery acceptance requires real
+24–48-hour observations. Settings survive OTA: never silently reset a saved
+30-second interval or change the wearer’s selected daily-use settings. Public
+pushes, tags and release publication require separate authorization.

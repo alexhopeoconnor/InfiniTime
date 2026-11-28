@@ -193,3 +193,39 @@ connection, use live arrival timestamps to estimate the tick-to-UTC offset
 and report its uncertainty. Exclude buffered/reconnected records from manual
 time matching; their arrival times are not measurement times. Keep the raw
 JSONL, manual counts, and timing assumptions together for later review.
+
+## Completed comparison archive and manual timing
+
+Completed studies are archived privately at
+`$HOME/Documents/dev-share/pinetime/study-sessions/archive/2026-11-28-hr-comparison/`.
+The archive preserves raw filenames/contents, manual sidecars, historical
+checksums, an indexed closeout and a new `SHA256SUMS`. Verify that manifest
+from the archive directory. New sessions keep the usual `study-sessions/`
+destination; pass explicit archived paths to `summarize.sh` and `compare.sh`.
+
+For future rough manual comparisons, count for 30 seconds with the reusable
+local timer (60 seconds is also supported):
+
+```sh
+python3 scripts/hr-study/manual-count.py --recording "$recording" --seconds 30 --counts 2
+```
+
+The timer performs no BLE operations. It records actual UTC boundaries and
+uses a monotonic countdown, start/stop cues and a ready prompt. Enter raw
+beats; it computes BPM from the measured elapsed interval. New notes append
+to `<recording>.manual-counts.json` without replacing prior counts. Historical
+`.manual.json` notes remain unchanged. Skipped and cancelled counts are marked
+explicitly. Keep manual observations beside the recording.
+
+A count over 30 seconds is converted to BPM by multiplying beats by two.
+Compare only eligible live outcomes whose nominal optical window fits inside
+the count; disclose delay/clock uncertainty and earlier spectral history.
+Recovered records are excluded from strict time matching. A missing reading
+is an availability result, not zero BPM. Legacy HRS logs, uncertain protocol
+decoding, requested/recorded estimator-profile mismatches and incomplete
+collection cannot be pooled into an estimator acceptance rate.
+
+The historical 60-second multi-count protocol above remains available when a
+longer resting reference is useful. The latest corrected baseline study is a
+short rough comparison, not full accuracy or battery validation. PPGv2 remains
+parked on its research branch.

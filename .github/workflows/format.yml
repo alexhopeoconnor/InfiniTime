@@ -2,7 +2,7 @@ name: Code formatting
 
 on:
   pull_request:
-    branches: [ main ]
+    branches: [ main, firmware/elixir-time ]
     paths:
       - '**.cpp'
       - '**.h'
@@ -11,7 +11,7 @@ on:
 
 jobs:
   test-format:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v3
         with:
@@ -37,7 +37,7 @@ jobs:
   test-clang-tidy:
     runs-on: ubuntu-latest
     container:
-      image: infinitime/infinitime-build
+      image: infinitime/infinitime-build@sha256:6b985250defd10af1e14a7b3e64ee9ce9e2320ac0b58c07804b733d63a76fcd3
     steps:
     # This workaround fixes the error "unsafe repository (REPO is owned by someone else)".
     # See https://github.com/actions/checkout/issues/760 and https://github.com/actions/checkout/issues/766
