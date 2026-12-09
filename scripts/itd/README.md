@@ -76,8 +76,11 @@ The default cache layout is:
 
 The build prepares a new directory and promotes `current` only after both
 binaries and their checksums are ready. A failed rebuild leaves the previous
-completed build available. `ELIXIR_ITD_CACHE_DIR` overrides the cache root;
-use the same setting for build, preparation, and recording.
+completed build available. `ELIXIR_ITD_CACHE_DIR` overrides the cache root; it
+may come from the inherited environment or the ignored repository-root
+`.env.local`. Use the same setting for build, preparation, and recording. The
+local file is literal `KEY=VALUE` data and is never executed; see
+[`.env.example`](../../.env.example).
 
 The default `.cache/` directory is already ignored. Keep any alternative cache
 outside tracked source, and never force-add binaries, logs, or generated

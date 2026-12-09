@@ -97,9 +97,12 @@ defaults.
 Use `scripts/hr-study/record-prepared.sh` for a study. It checks for an existing
 recorder, restores the helper, and prevents sleep for the bounded session.
 Supply the watch address with `--address` or `ELIXIR_HR_ADDRESS`; keep actual
-device addresses and private study data out of tracked files. Generated
-binaries, source, checksums, and provenance stay in the disposable `.cache/itd/`
-cache. Private recordings default to
+device addresses and private study data out of tracked files. Machine-local
+defaults belong in the ignored repository-root `.env.local`, copied from
+`.env.example`: command-line options override the inherited environment, which
+overrides that file. The file is literal `KEY=VALUE` data and is never
+executed. Generated binaries, source, checksums, and provenance stay in the
+disposable `.cache/itd/` cache. Private recordings default to
 `$HOME/Documents/dev-share/pinetime/study-sessions/`, overridden with
 `ELIXIR_HR_DATA_DIR`. Retained firmware archives belong under
 `$HOME/Documents/dev-share/pinetime/firmware/`. Use the maintained source and

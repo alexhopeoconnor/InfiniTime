@@ -142,8 +142,11 @@ then starts the recorder. Use `--no-sync-time` to skip that clock write.
 Run the maintained recorder from this source repository. Private recordings,
 manual counts, and timing notes belong under
 `$HOME/Documents/dev-share/pinetime/study-sessions/`; set `ELIXIR_HR_DATA_DIR`
-to override the recording destination. Retained application firmware
-and rollback archives belong under
+to override the recording destination. Machine-local values may be placed in
+the ignored repository-root `.env.local` (copied from `.env.example`): the
+command line overrides the inherited environment, which overrides that file.
+The file is literal `KEY=VALUE` data and is never executed. Retained
+application firmware and rollback archives belong under
 `$HOME/Documents/dev-share/pinetime/firmware/`. These are local artifacts, not
 files to publish in Git. The corrected baseline application archives are kept
 in `firmware/baseline-1.16.12/study/` and `firmware/baseline-1.16.12/normal/`;
@@ -276,11 +279,14 @@ directories:
 ```
 
 Preparation checks the cached binaries and copies them into `/tmp/elixir-itd`
-with configuration under `/tmp/elixir-itd-config`. Clearing `/tmp` therefore
-requires preparation again, not a rebuild. The cache survives until explicitly
-removed, but its contents are disposable and rebuildable. Keep it ignored;
-keep retained firmware and study data in their private `dev-share/pinetime/`
-directories rather than inside the helper cache.
+with configuration under `/tmp/elixir-itd-config`. `ELIXIR_ITD_RUN_DIR`,
+`ELIXIR_ITD_CONFIG_DIR`, and `ELIXIR_ITD_CACHE_DIR` select those locations from
+the inherited environment or the ignored repository-root `.env.local`; the
+process environment overrides that file. Clearing `/tmp` therefore requires
+preparation again, not a rebuild. The cache survives until explicitly removed,
+but its contents are disposable and rebuildable. Keep it ignored; keep retained
+firmware and study data in their private `dev-share/pinetime/` directories
+rather than inside the helper cache.
 
 For a study, use `scripts/hr-study/record-prepared.sh`. That wrapper restores
 the helper and holds a sleep inhibitor for the bounded recorder process.

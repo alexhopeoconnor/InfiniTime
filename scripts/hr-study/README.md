@@ -85,11 +85,22 @@ the helper after `/tmp` has been cleared, run:
 ./scripts/hr-study/prepare-helper.sh
 ```
 
-Provide the already-paired watch's Bluetooth address using `--address` or the
-`ELIXIR_HR_ADDRESS` environment variable. Set that value privately in your
-shell; do not save real device addresses in tracked files. There is no
-personal device address built into the launcher. The examples below assume
-`ELIXIR_HR_ADDRESS` has been set.
+Provide the already-paired watch's Bluetooth address using `--address`, the
+inherited `ELIXIR_HR_ADDRESS` environment variable, or the ignored
+repository-root `.env.local`. Set that value privately; do not save real device
+addresses in tracked files. There is no personal device address built into the
+launcher. The examples below assume the address is already configured in the
+inherited environment or `.env.local`.
+
+Copy `.env.example` to `.env.local` (mode 0600) for machine-local defaults.
+Command-line options override inherited environment values, which override the
+file. The file is read relative to this repository even when a script is
+invoked from another directory, and it is parsed as literal `KEY=VALUE` data:
+there is no shell expansion, command substitution, or execution. The supported
+keys are `ELIXIR_HR_ADDRESS`, `ELIXIR_HR_DATA_DIR`, `ELIXIR_ITD_RUN_DIR`,
+`ELIXIR_ITD_CONFIG_DIR`, and `ELIXIR_ITD_CACHE_DIR`. The same values are used by
+`prepare-helper.sh`, `record-prepared.sh`, `record.sh`, and
+`../itd/build.sh`.
 
 ## Record and compare
 
@@ -97,7 +108,7 @@ With the phone Bluetooth off, the watch paired to this PC, and the study
 firmware installed:
 
 ```sh
-./scripts/hr-study/record-prepared.sh --address "$ELIXIR_HR_ADDRESS" --label baseline-004 --algorithm baseline --duration 720
+./scripts/hr-study/record-prepared.sh --label baseline-004 --algorithm baseline --duration 720
 ```
 
 `--duration` is the on-watch capture lease, not an appointment the wearer must
@@ -123,7 +134,8 @@ device object. Initial connection subscribes then sends the duration-bearing
 
 Each output is new, mode-0600 JSONL under
 `$HOME/Documents/dev-share/pinetime/study-sessions/`. Set `ELIXIR_HR_DATA_DIR`
-to select another dedicated private output directory. The launcher creates
+in the environment or `.env.local` to select another dedicated private output
+directory. The launcher creates
 new PineTime/output directories with mode 0700 and requires existing ones to
 be owned by the current user with mode 0700. It leaves the permissions of the
 parent `dev-share` directory unchanged. It resolves the output path and checks
@@ -169,7 +181,7 @@ it normally, off its dock, sit quietly for five minutes, and remain near the
 PC with phone Bluetooth off. Start a 15-minute session from this checkout:
 
 ```sh
-./scripts/hr-study/record-prepared.sh --address "$ELIXIR_HR_ADDRESS" --label baseline-fixed-1.16.12-rest-001 --algorithm baseline --duration 900
+./scripts/hr-study/record-prepared.sh --label baseline-fixed-1.16.12-rest-001 --algorithm baseline --duration 900
 ```
 
 Count for a full 60 seconds on a timed cue, for example during session minutes
