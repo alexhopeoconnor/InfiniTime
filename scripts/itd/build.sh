@@ -12,9 +12,10 @@ Usage: build.sh [--source-repo PATH]
 Build the reviewed itd and itctl into .cache/itd/current/bin.
 --source-repo exports the pinned commit from an existing ordinary ITD repository
 without changing it. Otherwise the pinned commit is fetched from upstream.
-ELIXIR_ITD_CACHE_DIR overrides the cache directory. GOMODCACHE and GOCACHE may
-reuse existing Go caches. Source/toolchain/module downloads occur only here,
-never in prepare-helper.sh. No Bluetooth connection or service is started.
+ELIXIR_ITD_CACHE_DIR overrides the cache directory; it may also be set in the
+ignored repository-root .env.local. GOMODCACHE and GOCACHE may reuse existing Go
+caches. Source/toolchain/module downloads occur only here, never in
+prepare-helper.sh. No Bluetooth connection or service is started.
 EOF
 }
 
@@ -30,6 +31,12 @@ while (( $# )); do
     *) usage >&2; exit 2 ;;
   esac
 done
+
+# shellcheck source=../local-env.sh
+source "$repository_root/scripts/local-env.sh"
+if ! elixir_load_local_env "$repository_root"; then
+  exit 1
+fi
 
 for required in git go patch tar sha256sum flock; do
   command -v "$required" >/dev/null || { echo "Missing build tool: $required" >&2; exit 1; }

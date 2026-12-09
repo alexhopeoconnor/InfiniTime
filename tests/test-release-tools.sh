@@ -8,10 +8,12 @@ readonly repo_root="$(cd -- "$script_dir/.." && pwd)"
 
 bash -n "$repo_root/scripts/elixir-build.sh"
 bash -n "$repo_root/scripts/elixir-release-verify.sh"
+bash -n "$repo_root/scripts/local-env.sh"
 
 "$repo_root/scripts/elixir-build.sh" --help >/dev/null
 "$repo_root/scripts/elixir-release-verify.sh" --help >/dev/null
 "$repo_root/scripts/hr-study/manual-count.py" --help >/dev/null
+bash "$repo_root/tests/test-local-env.sh"
 
 cd "$repo_root"
 python3 -B -m unittest discover \

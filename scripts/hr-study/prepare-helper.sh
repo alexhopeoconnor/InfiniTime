@@ -4,17 +4,26 @@ set -euo pipefail
 
 readonly script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 readonly repository_root="$(cd -- "$script_dir/../.." && pwd)"
-readonly cache_dir="${ELIXIR_ITD_CACHE_DIR:-$repository_root/.cache/itd}"
-readonly run_dir=/tmp/elixir-itd
-readonly config_dir=/tmp/elixir-itd-config
 
 if [[ "${1:-}" == --help || "${1:-}" == -h ]]; then
   echo "Usage: prepare-helper.sh"
   echo "Verify the cached build and restore temporary helper files; does not connect."
   echo "ELIXIR_ITD_CACHE_DIR overrides the default repository .cache/itd directory."
+  echo "ELIXIR_ITD_RUN_DIR and ELIXIR_ITD_CONFIG_DIR select the temporary runtime directories."
+  echo "Inherited values override the ignored repository-root .env.local file."
   exit 0
 fi
 (( $# == 0 )) || { echo "Usage: prepare-helper.sh" >&2; exit 2; }
+
+# shellcheck source=../local-env.sh
+source "$repository_root/scripts/local-env.sh"
+if ! elixir_load_local_env "$repository_root"; then
+  exit 1
+fi
+readonly cache_dir="${ELIXIR_ITD_CACHE_DIR:-$repository_root/.cache/itd}"
+readonly run_dir="${ELIXIR_ITD_RUN_DIR:-/tmp/elixir-itd}"
+readonly config_dir="${ELIXIR_ITD_CONFIG_DIR:-/tmp/elixir-itd-config}"
+
 if pgrep -x itd >/dev/null; then
   echo "An itd process is already running; finish that session first." >&2
   exit 1
