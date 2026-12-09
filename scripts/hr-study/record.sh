@@ -4,8 +4,13 @@ set -euo pipefail
 
 readonly script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 readonly repository_root="$(cd -- "$script_dir/../.." && pwd)"
+
+# shellcheck source=../local-env.sh
+source "$repository_root/scripts/local-env.sh"
+elixir_load_local_env "$repository_root" || exit 1
+
 readonly image="elixir-hr-study:local"
-readonly default_address="CF:95:FC:A9:F2:B7"
+readonly default_address="${ELIXIR_HR_ADDRESS:-}"
 readonly default_duration=720
 readonly default_return_grace=900
 readonly max_capture_duration=2700
@@ -84,7 +89,7 @@ done
 (( duration <= max_capture_duration )) || { echo "duration must be at most $max_capture_duration seconds (45 minutes)" >&2; exit 2; }
 [[ "$return_grace" =~ ^[0-9]+$ ]] || { echo "return-grace must be zero or a positive integer" >&2; exit 2; }
 [[ "$label" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { echo "label must use letters, numbers, dots, underscores, or hyphens" >&2; exit 2; }
-[[ "$address" =~ ^([[:xdigit:]]{2}:){5}[[:xdigit:]]{2}$ ]] || { echo "address must be a Bluetooth MAC address" >&2; exit 2; }
+[[ "$address" =~ ^([[:xdigit:]]{2}:){5}[[:xdigit:]]{2}$ ]] || { echo "Supply a Bluetooth MAC address with --address, ELIXIR_HR_ADDRESS, or the ignored .env.local file" >&2; exit 2; }
 [[ "$algorithm" == "baseline" || "$algorithm" == "ppgv2" ]] || { echo "algorithm must be baseline or ppgv2" >&2; exit 2; }
 
 stop_time_sync_daemon() {
@@ -150,7 +155,7 @@ if ! docker image inspect "$image" >/dev/null 2>&1; then
 fi
 
 umask 077
-data_dir="$script_dir/data"
+data_dir="${ELIXIR_HR_DATA_DIR:-$HOME/Documents/dev-share/pinetime/study-sessions}"
 mkdir -p "$data_dir"
 output="$data_dir/${label}-$(date -u +%Y%m%dT%H%M%SZ).jsonl"
 
