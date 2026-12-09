@@ -95,3 +95,25 @@ _netrc
 .cursorrules
 .cursorignore
 .cursorindexingignore
+
+# Private PineTime study files accidentally copied to the checkout root.
+# Root-scoped on purpose: source and test fixtures elsewhere stay visible.
+/*.jsonl
+/*.manual-counts.json
+/*.manual.json
+
+# Phone exports, observations, and local databases accidentally copied to the
+# checkout root. Root-scoped so source and test fixtures are not hidden.
+/Gadgetbridge
+/phone-backup*/
+/pinetime-backup*/
+/phone-exports/
+/study-sessions/
+/recordings/
+/gadgetbridge_[0-9]*.zip
+/battery-observations.csv
+/*.sqlite
+/*.sqlite3
+/*.sqlite-*
+/*.db
+/*.db-*

@@ -1,1 +1,5 @@
 /data/
+# Private recordings and manual-count sidecars copied beside the recorder.
+/*.jsonl
+/*.manual-counts.json
+/*.manual.json

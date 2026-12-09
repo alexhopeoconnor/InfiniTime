@@ -121,3 +121,19 @@ its requested `--algorithm`; that session has an invalid test identity and
 must not be used as either baseline or PPGv2 evidence.
 Treat a `collection_complete: false` session as transport diagnostics, not a
 baseline profile.
+
+
+## Private local configuration
+
+Copy the repository-root `.env.example` to `.env.local` and set its mode
+to 0600. Put the paired watch address in `ELIXIR_HR_ADDRESS` and an absolute
+private recording directory in `ELIXIR_HR_DATA_DIR`. The tools read literal
+KEY=VALUE data from this ignored file. Use absolute paths because variable
+expansion is disabled. Inherited environment values override the file, and
+`--address` overrides both. The fallback data directory is
+`$HOME/Documents/dev-share/pinetime/study-sessions`.
+
+Temporary helper paths can be configured through `ELIXIR_ITD_RUN_DIR` and
+`ELIXIR_ITD_CONFIG_DIR`. Keep device identifiers, recordings, logs and
+Gadgetbridge exports in local excluded storage. Run recordings only with the
+usual exclusive-device authorization.
