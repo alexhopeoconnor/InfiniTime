@@ -77,6 +77,12 @@ TickType_t HeartRateTask::CurrentTaskDelay() {
       // If one is due now, go straight away
       return ClampToStudyCaptureDeadline(0);
     case States::BackgroundMeasuring:
+      if (backgroundPeriod.value_or(0) > 0) {
+        const auto elapsed = currentTime - measurementStartTime;
+        const TickType_t left = elapsed >= backgroundMeasurementTimeLimit ? 0 : backgroundMeasurementTimeLimit - elapsed;
+        return ClampToStudyCaptureDeadline(std::min(left, samplingCadence.Delay(currentTime)));
+      }
+      [[fallthrough]];
     case States::ForegroundMeasuring:
       return ClampToStudyCaptureDeadline(samplingCadence.Delay(currentTime));
   }
@@ -119,19 +125,21 @@ void HeartRateTask::Work() {
   // Need to initialise lastMeasurementTime so that the first background measurement happens at a reasonable time
   lastMeasurementTime = xTaskGetTickCount();
   valueCurrentlyShown = false;
+  activeWindow.Reset();
 
   // A selected interval is an autonomous schedule. It must not require a
   // hidden first press of Start in the Heart Rate app.
   if (BackgroundMeasurementInterval().has_value() && !battery.IsPowerPresent()) {
     state = States::Waiting;
   }
+  UpdateSchedule();
 
   while (true) {
 #ifdef ELIXIR_HR_STUDY
     ExpireStudyCaptureIfNeeded(xTaskGetTickCount());
 #endif
     TickType_t delay = CurrentTaskDelay();
-    Messages msg;
+    Messages msg {};
     States newState = state;
 
     if (xQueueReceive(messageQueue, &msg, delay) == pdTRUE) {
@@ -146,6 +154,8 @@ void HeartRateTask::Work() {
             // Screen sleep ends that request; a configured interval remains
             // independently armed for later background work.
             manualMeasurementRequested = false;
+            controller.SetStatus(Controllers::HeartRateController::States::Stopped);
+            activeWindow.Reset();
             if (BackgroundMeasurementNeeded()) {
               newState = States::BackgroundMeasuring;
             } else {
@@ -171,9 +181,15 @@ void HeartRateTask::Work() {
           manualMeasurementRequested = !battery.IsPowerPresent();
           newState = manualMeasurementRequested ? States::ForegroundMeasuring : States::Disabled;
           valueCurrentlyShown = false;
+          activeWindow.Reset();
+          if (!manualMeasurementRequested) {
+            controller.SetStatus(Controllers::HeartRateController::States::Stopped);
+          }
           break;
         case Messages::Disable:
           manualMeasurementRequested = false;
+          controller.SetStatus(Controllers::HeartRateController::States::Stopped);
+          activeWindow.Reset();
           // The setting owns the autonomous schedule. Stop the current manual
           // sample, but keep a configured interval armed; choose Off in
           // Settings to disable automatic sampling.
@@ -185,13 +201,21 @@ void HeartRateTask::Work() {
           }
           break;
         case Messages::BackgroundSettingsChanged:
+          controller.InvalidateSession();
+          activeWindow.Reset();
+          controller.SetStatus(Controllers::HeartRateController::States::Stopped);
+          if (state == States::BackgroundMeasuring) {
+            StopMeasurement();
+            state = newState = States::Waiting;
+          }
           if (battery.IsPowerPresent()) {
             manualMeasurementRequested = false;
             newState = States::Disabled;
           } else if (BackgroundMeasurementInterval().has_value()) {
-            // Apply Off -> interval immediately, but let a new schedule wait
-            // one full period before its first background sample.
-            if (state == States::Disabled && !manualMeasurementRequested) {
+            // Apply Off -> interval immediately, and end any old continuous
+            // attempt promptly when the interval changes (including Live to a
+            // finite schedule).  The new schedule starts from this moment.
+            if (!manualMeasurementRequested) {
               lastMeasurementTime = xTaskGetTickCount();
               newState = States::Waiting;
             }
@@ -200,6 +224,9 @@ void HeartRateTask::Work() {
           }
           break;
         case Messages::PowerStateChanged:
+          controller.InvalidateSession();
+          activeWindow.Reset();
+          controller.SetStatus(Controllers::HeartRateController::States::Stopped);
           if (battery.IsPowerPresent()) {
             // Stop immediately on dock. A selected interval remains in
             // Settings but is intentionally suspended, not cleared.
@@ -216,6 +243,7 @@ void HeartRateTask::Work() {
           break;
 #ifdef ELIXIR_HR_STUDY
         case Messages::StudyStart:
+          activeWindow.Reset();
           studyBuffer.Clear();
           studySequence = 0;
           studySessionActive = true;
@@ -263,12 +291,14 @@ void HeartRateTask::Work() {
     if (battery.IsPowerPresent() &&
         (newState == States::ForegroundMeasuring || newState == States::BackgroundMeasuring)) {
       manualMeasurementRequested = false;
+      controller.InvalidateSession();
+      controller.SetStatus(Controllers::HeartRateController::States::Stopped);
       newState = States::Disabled;
     }
     if (newState == States::Waiting && BackgroundMeasurementNeeded()) {
       newState = States::BackgroundMeasuring;
-    } else if (newState == States::BackgroundMeasuring && !BackgroundMeasurementNeeded()) {
-      newState = States::Waiting;
+    } else if (newState == States::BackgroundMeasuring && !BackgroundMeasurementInterval().has_value()) {
+      newState = States::Disabled;
     }
 
     // Apply state transition (switch sensor on/off)
@@ -281,9 +311,13 @@ void HeartRateTask::Work() {
     }
     state = newState;
     UpdateMeasurementMode();
+    UpdateSchedule();
 
     if (state == States::ForegroundMeasuring || state == States::BackgroundMeasuring) {
       const auto now = xTaskGetTickCount();
+      if (FinishIfTimedOut(now)) {
+        continue;
+      }
       if (samplingCadence.Delay(now) == 0) {
         samplingCadence.Sampled(now);
         HandleSensorData();
@@ -305,11 +339,13 @@ void HeartRateTask::PushMessage(HeartRateTask::Messages msg) {
 }
 
 void HeartRateTask::StartMeasurement() {
-  controller.Update(Controllers::HeartRateController::States::NotEnoughData, 0);
+  controller.SetStatus(Controllers::HeartRateController::States::NotEnoughData);
+  controller.SetSchedule(Controllers::HeartRateController::Pause::Measuring);
+  activeWindow.Reset();
+  valueCurrentlyShown = false;
   heartRateSensor.Enable();
   ppg.Reset(true);
   vTaskDelay(100);
-  measurementSucceeded = false;
   measurementStartTime = xTaskGetTickCount();
   samplingCadence.Start(measurementStartTime);
 #ifdef ELIXIR_HR_STUDY
@@ -325,8 +361,8 @@ void HeartRateTask::StopMeasurement() {
 #endif
   heartRateSensor.Disable();
   ppg.Reset(true);
+  activeWindow.Reset();
   vTaskDelay(100);
-  controller.Update(Controllers::HeartRateController::States::Stopped, 0);
 }
 
 void HeartRateTask::UpdateMeasurementMode() {
@@ -344,18 +380,58 @@ void HeartRateTask::UpdateMeasurementMode() {
   }
 }
 
+bool HeartRateTask::ScheduledAttempt() const {
+  return state == States::BackgroundMeasuring && BackgroundMeasurementInterval().value_or(0) > 0;
+}
+
+void HeartRateTask::FinishScheduledAttempt(TickType_t nextPeriodStartsAt) {
+  lastMeasurementTime = nextPeriodStartsAt;
+  StopMeasurement();
+  state = States::Waiting;
+  UpdateMeasurementMode();
+  UpdateSchedule();
+}
+
+void HeartRateTask::UpdateSchedule() {
+  using Pause = Controllers::HeartRateController::Pause;
+  if (battery.IsPowerPresent()) {
+    controller.SetSchedule(Pause::Docked);
+    return;
+  }
+
+  switch (state) {
+    case States::BackgroundMeasuring:
+    case States::ForegroundMeasuring:
+      controller.SetSchedule(Pause::Measuring);
+      break;
+    case States::Waiting: {
+      const auto period = BackgroundMeasurementInterval();
+      if (period.has_value()) {
+        controller.SetSchedule(Pause::Waiting, lastMeasurementTime + period.value());
+      } else {
+        controller.SetSchedule(Pause::Off);
+      }
+      break;
+    }
+    case States::Disabled:
+      controller.SetSchedule(Pause::Off);
+      break;
+  }
+}
+
 void HeartRateTask::HandleSensorData() {
   auto sensorData = heartRateSensor.ReadHrsAls();
   if (!sensorData.valid) {
     // A failed I2C read is not a PPG sample. Do not feed arbitrary bytes to
     // the estimator or replace a verified previous reading with a fake zero.
     ppg.Reset(true);
-    controller.Update(Controllers::HeartRateController::States::SensorError, 0);
+    activeWindow.Reset();
+    controller.SetStatus(Controllers::HeartRateController::States::SensorError);
 #ifdef ELIXIR_HR_STUDY
     studyLastOutcome = Controllers::HrStudyOutcome::SensorError;
 #endif
     valueCurrentlyShown = false;
-    HandleMeasurementTimeout(false);
+    FinishIfTimedOut(xTaskGetTickCount());
     return;
   }
 
@@ -364,102 +440,114 @@ void HeartRateTask::HandleSensorData() {
 #endif
 
   int8_t ambient = ppg.Preprocess(sensorData.hrs, sensorData.als);
-  int bpm = ppg.HeartRate();
+  const auto ppgResult = ppg.HeartRate();
+  const int bpm = ppgResult.bpm;
+  const bool analyzed = ppgResult.analyzed;
+  const bool freshPeak = ppgResult.freshPeak;
 
   // Ambient light detected
   if (ambient > 0) {
     // Reset all DAQ buffers
     ppg.Reset(true);
-    controller.Update(Controllers::HeartRateController::States::AmbientLight, 0);
+    activeWindow.Reset();
+    controller.SetStatus(Controllers::HeartRateController::States::AmbientLight);
 #ifdef ELIXIR_HR_STUDY
     studyLastOutcome = Controllers::HrStudyOutcome::AmbientLight;
 #endif
     valueCurrentlyShown = false;
-    HandleMeasurementTimeout(false);
+    FinishIfTimedOut(xTaskGetTickCount());
     return;
   }
 
-  // Reset requested, or not enough data
+  // The read/FFT may itself have crossed the 30-second deadline.  Check again
+  // before accepting a result so every return path honours the deadline.
+  const auto analyzedAt = xTaskGetTickCount();
+  if (FinishIfTimedOut(analyzedAt)) {
+    return;
+  }
+
   if (bpm == -1) {
     // Reset all DAQ buffers except HRS buffer
     ppg.Reset(false);
+    activeWindow.Reset();
     // The spectrum was not usable. Preserve any previous verified reading
     // while making the acquisition failure visible to the user.
-    controller.Update(Controllers::HeartRateController::States::SignalUnstable, 0);
+    controller.SetStatus(Controllers::HeartRateController::States::SignalUnstable);
 #ifdef ELIXIR_HR_STUDY
     studyLastOutcome = Controllers::HrStudyOutcome::SignalUnstable;
 #endif
     valueCurrentlyShown = false;
-  } else if (bpm == -2) {
+    return;
+  }
+
+  if (bpm == -2) {
     // Not enough data
-    bpm = 0;
 #ifdef ELIXIR_HR_STUDY
     studyLastOutcome = Controllers::HrStudyOutcome::NotEnoughData;
 #endif
     if (!valueCurrentlyShown) {
-      controller.Update(Controllers::HeartRateController::States::NotEnoughData, bpm);
+      controller.SetStatus(Controllers::HeartRateController::States::NotEnoughData);
     }
-  }
-
-  if (bpm > 0) {
-    // Maintain constant frequency acquisition in background mode
-    // If the last measurement time is set to the start time, then the next measurement
-    // will start exactly one background period after this one
-    // Avoid this if measurement exceeded the time limit (which happens with background intervals <= limit)
-    if (state == States::BackgroundMeasuring && xTaskGetTickCount() - measurementStartTime < backgroundMeasurementTimeLimit) {
-      lastMeasurementTime = measurementStartTime;
-    } else {
-      lastMeasurementTime = xTaskGetTickCount();
-    }
-    measurementSucceeded = true;
-    valueCurrentlyShown = true;
-    controller.Update(Controllers::HeartRateController::States::Running, bpm);
-#ifdef ELIXIR_HR_STUDY
-    ReportStudyOutcome(Controllers::HrStudyOutcome::Accepted, static_cast<uint8_t>(bpm));
-#endif
     return;
   }
-  HandleMeasurementTimeout(true);
+
+  if (analyzed && !freshPeak) {
+    // HeartRateAverage can retain an older positive value when the current
+    // spectrum has no peak.  It must not count toward the fresh window or be
+    // published as a current reading.
+    activeWindow.Reset();
+    controller.SetStatus(Controllers::HeartRateController::States::SignalUnstable);
+#ifdef ELIXIR_HR_STUDY
+    studyLastOutcome = Controllers::HrStudyOutcome::SignalUnstable;
+#endif
+    valueCurrentlyShown = false;
+    return;
+  }
+
+  if (!analyzed || !freshPeak || bpm <= 0) {
+    return;
+  }
+
+  const bool scheduled = ScheduledAttempt();
+  const auto latest = static_cast<uint8_t>(bpm);
+  const bool complete = state == States::BackgroundMeasuring && activeWindow.Add(analyzedAt, latest);
+  if (scheduled && !complete) {
+#ifdef ELIXIR_HR_STUDY
+    studyLastOutcome = Controllers::HrStudyOutcome::NotEnoughData;
+#endif
+    controller.SetStatus(Controllers::HeartRateController::States::NotEnoughData);
+    return;
+  }
+  const Controllers::HeartRateSample single {analyzedAt, 0, latest, 0, 0, 0, 1};
+  controller.Publish(complete ? activeWindow.Sample() : single, !scheduled);
+  valueCurrentlyShown = true;
+#ifdef ELIXIR_HR_STUDY
+  ReportStudyOutcome(Controllers::HrStudyOutcome::Accepted, latest);
+#endif
+  if (scheduled) {
+    FinishScheduledAttempt(measurementStartTime);
+  } else {
+    lastMeasurementTime = analyzedAt;
+  }
 }
 
-void HeartRateTask::HandleMeasurementTimeout(bool reportSignalFailure) {
-  // If been measuring for longer than the time limit, set the last measurement time.
-  // This allows giving up on background measurement after a while
-  // and also means that background measurement won't begin immediately after
-  // an unsuccessful long foreground measurement
-  const auto now = xTaskGetTickCount();
-  if (now - measurementStartTime >= backgroundMeasurementTimeLimit) {
-    // When measuring, propagate failure if no value within the time limit
-    // Prevents stale heart rates from being displayed for >1 background period
-    // Or more than the time limit after switching to screen on (where the last background measurement was successful)
-    // Note: Once a successful measurement is recorded in screen on it will never be cleared
-    // without some other state change e.g. ambient light reset
-    if (!measurementSucceeded && reportSignalFailure) {
-      controller.Update(Controllers::HeartRateController::States::SignalUnstable, 0);
-#ifdef ELIXIR_HR_STUDY
-      if (studyLastOutcome == Controllers::HrStudyOutcome::NotEnoughData) {
-        studyLastOutcome = Controllers::HrStudyOutcome::SignalUnstable;
-      }
-#endif
-      valueCurrentlyShown = false;
-    }
-#ifdef ELIXIR_HR_STUDY
-    if (!measurementSucceeded) {
-      ReportStudyOutcome(studyLastOutcome, 0);
-    }
-#endif
-    if (state == States::BackgroundMeasuring) {
-      const auto backgroundPeriod = BackgroundMeasurementInterval();
-      // Preserve start-to-start cadence for intervals longer than one sample
-      // window. At 30 seconds (or Continuous), using the original start time
-      // would make a failed sample immediately restart forever.
-      lastMeasurementTime = backgroundPeriod.has_value() && backgroundPeriod.value() > backgroundMeasurementTimeLimit
-                              ? measurementStartTime
-                              : now;
-    } else {
-      lastMeasurementTime = now;
-    }
+bool HeartRateTask::FinishIfTimedOut(TickType_t now) {
+  if (!ScheduledAttempt() || now - measurementStartTime < backgroundMeasurementTimeLimit) {
+    return false;
   }
+  using Status = Controllers::HeartRateController::States;
+  if (controller.State() == Status::NotEnoughData) {
+    controller.SetStatus(Status::SignalUnstable);
+  }
+#ifdef ELIXIR_HR_STUDY
+  if (studyLastOutcome == Controllers::HrStudyOutcome::NotEnoughData) {
+    studyLastOutcome = Controllers::HrStudyOutcome::SignalUnstable;
+  }
+  ReportStudyOutcome(studyLastOutcome, 0);
+#endif
+  const auto period = BackgroundMeasurementInterval().value_or(0);
+  FinishScheduledAttempt(period > backgroundMeasurementTimeLimit ? measurementStartTime : now);
+  return true;
 }
 
 #ifdef ELIXIR_HR_STUDY

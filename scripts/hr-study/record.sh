@@ -19,6 +19,9 @@ duration="$default_duration"
 return_grace="$default_return_grace"
 label=""
 algorithm="baseline"
+provenance=""
+provenance_mount=()
+provenance_args=()
 synchronize_time=true
 itd_pid=""
 itd_socket_settled=false
@@ -26,7 +29,7 @@ itd_socket_settled=false
 usage() {
   cat <<'EOF'
 Usage: record.sh --label NAME [--algorithm baseline|ppgv2] [--address BLE_ADDRESS]
-                 [--duration SECONDS] [--return-grace SECONDS] [--no-sync-time]
+                 [--study-provenance FILE] [--duration SECONDS] [--return-grace SECONDS] [--no-sync-time]
 
 Records one bounded temporary HR-study session from an already-paired PineTime.
 It neither scans nor pairs and it never opens a network listener. By default it
@@ -69,6 +72,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --label)
       label="$2"
+      shift 2
+      ;;
+    --study-provenance)
+      provenance="$2"
       shift 2
       ;;
     --algorithm)
@@ -196,6 +203,12 @@ synchronize_watch_time() {
   exit 1
 }
 
+if [[ -n "$provenance" ]]; then
+  provenance="$(realpath -e -- "$provenance")"
+  [[ -f "$provenance" && -r "$provenance" && "$provenance" != *[,$'\n\r"']* ]] || { echo "Invalid study provenance path" >&2; exit 2; }
+  provenance_mount=(--mount "type=bind,src=$provenance,dst=/candidate.json,readonly")
+  provenance_args=(--study-provenance /candidate.json)
+fi
 prepare_data_directory
 
 trap stop_time_sync_daemon EXIT INT TERM
@@ -222,7 +235,9 @@ if ! docker run --rm --init \
   --mount type=bind,src=/run/dbus/system_bus_socket,dst=/run/dbus/system_bus_socket,readonly \
   --mount type=bind,src="$data_dir",dst=/out \
   --mount type=bind,src="$script_dir/ble_hr_logger.py",dst=/app/ble_hr_logger.py,readonly \
+  "${provenance_mount[@]}" \
   "$image" record \
+  "${provenance_args[@]}" \
   --address "$address" \
   --duration "$duration" \
   --return-grace "$return_grace" \

@@ -542,13 +542,17 @@ mcuboot_app = verify_mcuboot(src / names["app_image"])
 mcuboot_recovery = verify_mcuboot(src / names["recovery_image"])
 
 app_map = (src / names["app_map"]).read_text(encoding="utf-8", errors="replace")
-for marker in ("WatchFaceTerminal",):
+recovery_map = (src / names["recovery_map"]).read_text(encoding="utf-8", errors="replace")
+if "HeartRateDetails.cpp.o" in recovery_map or "Screens::HeartRateDetails::" in recovery_map:
+  raise SystemExit("heart-rate details screen linked into recovery")
+for marker in ("WatchFaceTerminal", "Screens::HeartRateDetails::Refresh()"):
   if marker not in app_map:
     raise SystemExit(f"application map is missing {marker}")
 for marker in (
     "WatchFaceDigital",
     "SettingWatchFace",
-    "Screens::HeartRate",
+    "Screens::HeartRate::",
+    "screens/HeartRate.cpp.o",
     "MusicService",
     "NavigationService",
     "SimpleWeatherService",
@@ -620,6 +624,7 @@ for key, name in names.items():
 cache_copy = release / "CMakeCache.txt"
 provenance = {
     "schema": "elixirtime-build-provenance",
+    "acquisition_policy": "baseline-fresh3-v1",
     "schema_version": 1,
     "profile": profile,
     "created_utc": ended_utc,

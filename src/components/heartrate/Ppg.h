@@ -15,7 +15,16 @@ namespace Pinetime {
     public:
       Ppg();
       int8_t Preprocess(uint16_t hrs, uint16_t als);
-      int HeartRate();
+
+      struct Result {
+        int bpm;
+        bool analyzed;
+        bool freshPeak;
+      };
+
+      // The arithmetic and bpm output are unchanged; bpm may be the retained
+      // running average even when freshPeak is false.
+      Result HeartRate();
       void Reset(bool resetDaqBuffer);
       static constexpr int deltaTms = 100;
       // Daq dataLength: Must be power of 2
@@ -73,7 +82,7 @@ namespace Pinetime {
       bool resetSpectralAvg = true;
       bool enoughData = false;
 
-      int ProcessHeartRate(bool init);
+      Result ProcessHeartRate(bool init);
       float HeartRateAverage(float hr);
       void SpectrumAverage(const float* data, float* spectrum, int length, bool reset);
     };

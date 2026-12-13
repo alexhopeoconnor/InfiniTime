@@ -414,6 +414,7 @@ list(APPEND SOURCE_FILES
 
         ## The selected ElixirTime watch faces.  Upstream alternatives remain
         ## in the tree for straightforward rebases, but are not built.
+        displayapp/screens/HeartRateDetails.cpp
         displayapp/screens/WatchFaceTerminal.cpp
 
         ##

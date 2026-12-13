@@ -92,6 +92,23 @@ class VerifyTests(unittest.TestCase):
       self.assertIn("ElixirTime release candidate verified", result.stdout)
       self.assertIn("ElixirHrStudyService absent", result.stdout)
 
+  def test_forbidden_foreground_screen(self):
+    path = self.bundle / self.provenance()["artifacts"]["app_map"]["file"]
+    with path.open("a") as output:
+      output.write("Pinetime::Applications::Screens::HeartRate::Refresh()")
+    self.refresh_artifact_hashes()
+    self.assertIn("removed feature", self.verify().stderr)
+
+  def test_details_required_in_app_and_excluded_from_recovery(self):
+    app = self.bundle / self.provenance()["artifacts"]["app_map"]["file"]
+    recovery = self.bundle / self.provenance()["artifacts"]["recovery_map"]["file"]
+    recovery.write_bytes(app.read_bytes())
+    self.refresh_artifact_hashes()
+    self.assertIn("linked into recovery", self.verify().stderr)
+    app.write_text("WatchFaceTerminal")
+    self.refresh_artifact_hashes()
+    self.assertIn("missing read-only", self.verify().stderr)
+
   def test_study_bundle_requires_explicit_study_and_passes(self):
     study_bundle = self.root / "study-bundle"
     shutil.copytree(self.study_bundle, study_bundle)

@@ -547,10 +547,20 @@ def main(script_dir: Path, repository_root: Path) -> int:
   app_map = paths["app_map"].read_text(encoding="utf-8", errors="replace")
   if "WatchFaceTerminal" not in app_map:
     fail("Terminal watch face is not linked into the application")
+  details = "Screens::HeartRateDetails::Refresh()"
+  if details not in app_map:
+    fail("missing read-only heart-rate details screen")
+  recovery_map = paths["recovery_map"].read_text(encoding="utf-8", errors="replace")
+  if "HeartRateDetails.cpp.o" in recovery_map or "Screens::HeartRateDetails::" in recovery_map:
+    fail("heart-rate details screen linked into recovery")
+  if provenance.get("acquisition_policy") != "baseline-fresh3-v1":
+    fail("incorrect acquisition policy for this candidate")
+
   for marker in (
       "WatchFaceDigital",
       "SettingWatchFace",
-      "Screens::HeartRate",
+      "Screens::HeartRate::",
+      "screens/HeartRate.cpp.o",
       "MusicService",
       "NavigationService",
       "SimpleWeatherService",

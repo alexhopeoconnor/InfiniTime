@@ -17,7 +17,7 @@ namespace {
     }
   }
 
-  int Feed(Ppg& ppg, uint16_t sample) {
+  Ppg::Result Feed(Ppg& ppg, uint16_t sample) {
     ppg.Preprocess(sample, 0);
     return ppg.HeartRate();
   }
@@ -34,10 +34,12 @@ int main() {
   ppg.Reset(true);
 
   for (int sample = 0; sample < 500; ++sample) {
-    const int bpm = Feed(ppg, offset);
-    Require(bpm <= 0, "constant ADC input must not produce a heart rate");
+    const auto result = Feed(ppg, offset);
+    Require(result.bpm <= 0, "constant ADC input must not produce a heart rate");
+    Require(!result.freshPeak, "flat input must not report a fresh peak");
     if (sample < Ppg::dataLength - 1) {
-      Require(bpm == -2, "the estimator must wait for its full first window");
+      Require(result.bpm == -2, "the estimator must wait for its full first window");
+      Require(!result.analyzed, "warmup calls are not analyses");
     }
   }
 
@@ -45,38 +47,51 @@ int main() {
   // the reset-order fix this clean sine never acquired in the 30 s window.
   ppg.Reset(true);
   int firstAccepted = -1;
+  bool sawFreshPeak = false;
   for (int sample = 0; sample < 300; ++sample) {
-    const int bpm = Feed(ppg, PulseSample(sample));
-    if (bpm > 0) {
+    const auto result = Feed(ppg, PulseSample(sample));
+    if (result.freshPeak) {
+      sawFreshPeak = true;
+      Require(result.analyzed, "a fresh peak must come from an analysis");
+      Require(std::abs(result.bpm - 72) <= 4, "the clean 72 BPM pulse must remain near its reference");
+    }
+    if (result.bpm > 0) {
       if (firstAccepted < 0) {
         firstAccepted = sample;
       }
-      Require(std::abs(bpm - 72) <= 4, "the clean 72 BPM pulse must remain near its reference");
+      Require(result.analyzed, "a positive estimate must come from an analysis");
+      Require(std::abs(result.bpm - 72) <= 4, "the clean 72 BPM pulse must remain near its reference");
     }
   }
   Require(firstAccepted >= 0 && firstAccepted < 100, "the clean pulse must acquire within ten seconds");
+  Require(sawFreshPeak, "a clean pulse must report at least one fresh peak");
 
   // The baseline smooths several estimates, so allow its existing history
   // to drain after signal loss. A reset request is not a positive BPM.
   bool resetRequested = false;
+  bool sawRetainedAverage = false;
   for (int sample = 0; sample < 400; ++sample) {
-    const int bpm = Feed(ppg, offset);
-    if (bpm == -1) {
+    const auto result = Feed(ppg, offset);
+    if (result.bpm > 0 && !result.freshPeak) {
+      sawRetainedAverage = true;
+    }
+    if (result.bpm == -1) {
       resetRequested = true;
       ppg.Reset(false);
     }
     if (sample >= 200) {
-      Require(bpm <= 0, "a lost pulse must stop producing heart-rate estimates");
+      Require(result.bpm <= 0, "a lost pulse must stop producing heart-rate estimates");
     }
   }
   Require(resetRequested, "signal loss after a valid pulse must request acquisition reset");
+  Require(sawRetainedAverage, "a retained positive average must be distinguishable from a fresh peak");
 
   ppg.Reset(true);
   bool reacquired = false;
   for (int sample = 0; sample < 100; ++sample) {
-    const int bpm = Feed(ppg, PulseSample(sample));
-    if (bpm > 0) {
-      Require(std::abs(bpm - 72) <= 4, "a restarted acquisition must retain the pulse frequency");
+    const auto result = Feed(ppg, PulseSample(sample));
+    if (result.freshPeak) {
+      Require(std::abs(result.bpm - 72) <= 4, "a restarted acquisition must retain the pulse frequency");
       reacquired = true;
     }
   }

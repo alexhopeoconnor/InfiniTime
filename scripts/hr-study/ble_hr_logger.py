@@ -218,6 +218,7 @@ async def record(
     output: Path,
     label: str,
     algorithm: str,
+    provenance: dict | None = None,
 ) -> int:
   output.parent.mkdir(parents=True, exist_ok=True)
   writer = JsonlWriter(output)
@@ -262,6 +263,9 @@ async def record(
           "return_grace_seconds": return_grace_seconds,
           "label": label,
           "algorithm": algorithm,
+          "acquisition_policy": provenance["acquisition_policy"] if provenance else "unrecorded",
+          "candidate_source": provenance["source"]["head"] if provenance else None,
+          "candidate_version": provenance["source"]["version"] if provenance else None,
           "watch_tick_hz": 1024,
           "study_service": STUDY_SERVICE,
           "record_characteristic": STUDY_RECORD,
@@ -304,12 +308,6 @@ async def record(
             # ACK may have been lost with that link, so acknowledge the retry.
             acknowledgements.put_nowait(sequence)
             return
-          seen_sequences.add(sequence)
-          received_records += 1
-          if decoded["outcome"] == "accepted":
-            accepted_records += 1
-          if recovered_connection:
-            recovered_records += 1
           writer.write(
               {
                   "event": "measurement",
@@ -319,10 +317,21 @@ async def record(
                   **decoded,
               }
           )
+          seen_sequences.add(sequence)
+          received_records += 1
+          if decoded["outcome"] == "accepted":
+            accepted_records += 1
+          if recovered_connection:
+            recovered_records += 1
           # JsonlWriter.write() flushes before this queue entry is visible to
           # the ACK worker. The watch will keep the front record until this
           # write-with-response succeeds.
           acknowledgements.put_nowait(sequence)
+        except OSError:
+          # Retain the FIFO front on a write/fsync failure. Retry the link and
+          # durably write this sequence before treating it as a duplicate.
+          acknowledgement_failed.set()
+          disconnected.set()
         except Exception as error:  # Do not let a malformed test packet kill BlueZ callbacks.
           writer.write({"event": "decode_error", "attempt": attempt, "packet_hex": packet.hex(), "error": str(error)})
 
@@ -336,6 +345,15 @@ async def record(
         connected = True
         ever_connected = True
         writer.write({"event": "connected", "attempt": attempt})
+        revision = bytes(await client.read_gatt_char("00002a26-0000-1000-8000-00805f9b34fb")).decode().rstrip("\x00")
+        writer.write({"event": "firmware_revision", "revision": revision, "attempt": attempt})
+        if revision == "1.16.14" and not provenance:
+          writer.write({"event": "missing_candidate_provenance", "revision": revision})
+          return 1
+        if provenance and revision != provenance["source"]["version"]:
+          writer.write({"event": "candidate_version_mismatch", "revision": revision})
+          return 1
+
         acknowledgement_task = asyncio.create_task(
             acknowledge_records(client, acknowledgements, writer, attempt, disconnected, acknowledgement_failed)
         )
@@ -455,6 +473,7 @@ def parse_args() -> argparse.Namespace:
   record_parser.add_argument("--out", type=Path, required=True, help="new JSONL output path")
   record_parser.add_argument("--label", required=True, help="human-readable session label")
   record_parser.add_argument("--algorithm", required=True, choices=("baseline", "ppgv2"), help="firmware estimator under test")
+  record_parser.add_argument("--study-provenance", type=Path, help="verified study build provenance")
   return parser.parse_args()
 
 
@@ -466,8 +485,15 @@ def main() -> int:
   if args.return_grace < 0:
     print("--return-grace must be zero or positive", file=sys.stderr)
     return 2
+  provenance = None
+  if args.study_provenance:
+    provenance = json.loads(args.study_provenance.read_text())
+    if (provenance.get("profile") != "study" or args.algorithm != "baseline" or
+        provenance.get("acquisition_policy") != "baseline-fresh3-v1" or
+        not provenance.get("source", {}).get("head") or not provenance["source"].get("version")):
+      raise SystemExit("Expected baseline study candidate provenance with source identity and acquisition policy.")
   return asyncio.run(
-      record(args.address, args.adapter, args.duration, args.return_grace, args.out, args.label, args.algorithm)
+      record(args.address, args.adapter, args.duration, args.return_grace, args.out, args.label, args.algorithm, provenance)
   )
 
 

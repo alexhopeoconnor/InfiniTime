@@ -21,6 +21,11 @@ the user selects an interval; preserve its distinction from a manual
 foreground measurement. The watch has no independent network link; future
 remote integrations belong primarily on the phone side.
 
+The Terminal HR details view reads a synchronized RAM snapshot. Preserve
+fresh-peak gating, scheduled three-analysis windows, unchanged-value age
+refresh and changed-only standard HRS delivery. Study captures using this
+policy must record their candidate provenance; see scripts/hr-study/README.md.
+
 The user has explicitly authorised one narrow exception: temporary
 `ELIXIR_HR_STUDY` comparison firmware may expose the private, unadvertised
 Elixir HR Study GATT service. It is compiled out by default, captures one

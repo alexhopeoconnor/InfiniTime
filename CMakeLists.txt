@@ -5,7 +5,7 @@ set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
 
 # Normal ElixirTime release candidate; corrected baseline estimator retained.
 # Research study telemetry requires the explicit study build profile.
-project(pinetime VERSION 1.16.13 LANGUAGES C CXX ASM)
+project(pinetime VERSION 1.16.14 LANGUAGES C CXX ASM)
 
 set(CMAKE_C_STANDARD 99)
 set(CMAKE_CXX_STANDARD 20)

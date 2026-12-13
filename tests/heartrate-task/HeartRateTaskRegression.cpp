@@ -4,20 +4,30 @@
 #include <algorithm>
 #include <cassert>
 #include <cstdio>
+#include <cstdint>
 #include <deque>
+#include <optional>
 #include <vector>
+
 #include <heartratetask/HeartRateTask.h>
+#include <heartratetask/HeartRateWindow.h>
 #include <components/battery/BatteryController.h>
 #include <components/heartrate/HeartRateController.h>
 #include <drivers/Hrs3300.h>
 
 using Pinetime::Applications::HeartRateTask;
+using Pinetime::Applications::HeartRateWindow;
 using Messages = HeartRateTask::Messages;
 using Controller = Pinetime::Controllers::HeartRateController;
 
 namespace {
   struct EndRun {};
-  struct Event { TickType_t at; Messages message; };
+
+  struct Event {
+    TickType_t at;
+    Messages message;
+    std::optional<uint32_t> interval;
+  };
   TickType_t now = 0;
   TickType_t stopAt = 700;
   bool interruptContext = false;
@@ -25,6 +35,7 @@ namespace {
   unsigned isrSends = 0;
   unsigned isrYields = 0;
   std::deque<Event> events;
+  Pinetime::Controllers::Settings* activeSettings = nullptr;
 
   void Reset() {
     now = 0;
@@ -33,56 +44,99 @@ namespace {
     SCB->ICSR = 0;
     taskSends = isrSends = isrYields = 0;
     events.clear();
-    TestPpg::results.clear();
-    TestPpg::index = TestPpg::partialResets = 0;
+    activeSettings = nullptr;
+    TestPpg::ResetTrace();
   }
 
   void Run(HeartRateTask& task) {
     task.Start();
-    try { task.Work(); } catch (EndRun&) {}
+    try {
+      task.Work();
+    } catch (EndRun&) {
+    }
   }
 
   std::vector<TickType_t> Measure(bool messages, TickType_t readCost = 0) {
     Reset();
-    events.push_back({0, Messages::Enable});
+    events.push_back({0, Messages::Enable, std::nullopt});
     if (messages) {
-      for (TickType_t tick = 101; tick < stopAt; ++tick) events.push_back({tick, Messages::WakeUp});
+      for (TickType_t tick = 101; tick < stopAt; ++tick) {
+        events.push_back({tick, Messages::WakeUp, std::nullopt});
+      }
     }
     Pinetime::Drivers::Hrs3300 sensor;
     sensor.readCost = readCost;
     Controller controller;
     Pinetime::Controllers::Settings settings;
     Pinetime::Controllers::Battery battery;
+    activeSettings = &settings;
     HeartRateTask task {sensor, controller, settings, battery};
     Run(task);
     return sensor.reads;
   }
+
+  template <typename T>
+  bool HasStatus(const T& values, Controller::States state) {
+    return std::find(values.begin(), values.end(), state) != values.end();
+  }
+
+  template <typename T>
+  bool HasPause(const T& values, Controller::Pause pause) {
+    return std::any_of(values.begin(), values.end(), [pause](const auto& event) {
+      return event.reason == pause;
+    });
+  }
+
+  const Controller::Published* FirstLiveComplete(const Controller& controller) {
+    for (const auto& published : controller.published) {
+      if (published.live && published.sample.count == 3) {
+        return &published;
+      }
+    }
+    return nullptr;
+  }
 }
 
-TickType_t xTaskGetTickCount() { return now; }
-void vTaskDelay(TickType_t delay) { now += delay; }
-void TestYieldFromIsr(BaseType_t) { ++isrYields; }
+TickType_t xTaskGetTickCount() {
+  return now;
+}
+
+void vTaskDelay(TickType_t delay) {
+  now += delay;
+}
+
+void TestYieldFromIsr(BaseType_t) {
+  ++isrYields;
+}
+
 BaseType_t xQueueSend(QueueHandle_t, const void*, TickType_t delay) {
   assert(!interruptContext && delay == 0);
   ++taskSends;
   return pdPASS;
 }
+
 BaseType_t xQueueSendFromISR(QueueHandle_t, const void*, BaseType_t* woken) {
   assert(interruptContext);
   *woken = pdTRUE;
   ++isrSends;
   return pdPASS;
 }
+
 BaseType_t xQueueReceive(QueueHandle_t, void* destination, TickType_t delay) {
   const uint64_t deadline = static_cast<uint64_t>(now) + delay;
   if (!events.empty() && events.front().at <= deadline && events.front().at <= stopAt) {
     const auto event = events.front();
     events.pop_front();
     now = std::max(now, event.at);
+    if (event.interval.has_value() && activeSettings != nullptr) {
+      activeSettings->interval = event.interval;
+    }
     *static_cast<Messages*>(destination) = event.message;
     return pdTRUE;
   }
-  if (deadline > stopAt) throw EndRun {};
+  if (deadline > stopAt) {
+    throw EndRun {};
+  }
   now = static_cast<TickType_t>(deadline);
   return pdFALSE;
 }
@@ -111,60 +165,307 @@ int main() {
   }
   assert(tick == 10240000); // Fractional ticks retain exactly 10 Hz over time.
 
-  Reset();
-  events.push_back({0, Messages::Enable});
-  TestPpg::results = {-1, -2, 0, 75};
-  Pinetime::Drivers::Hrs3300 sensor;
-  Controller controller;
-  Pinetime::Controllers::Settings settings;
-  Pinetime::Controllers::Battery battery;
-  HeartRateTask task {sensor, controller, settings, battery};
-  Run(task);
-  unsigned accepted = 0;
-  for (const auto& update : controller.updates) {
-    if (update.first == Controller::States::Running) {
-      assert(update.second == 75); // The -1 sentinel must never wrap to 255 BPM.
-      ++accepted;
-    }
-  }
-  assert(accepted == 1 && TestPpg::partialResets == 1);
-  task.PushMessage(Messages::WakeUp);
-  interruptContext = true;
-  SCB->ICSR = 1;
-  task.PushMessage(Messages::WakeUp);
-  assert(taskSends == 1 && isrSends == 1 && isrYields == 1);
+  // The window helper keeps one-shot and rolling semantics, including wrap.
+  {
+    HeartRateWindow window;
+    window.Reset();
+    assert(!window.Add(UINT32_MAX - 100, 60));
+    assert(!window.Add(UINT32_MAX - 50, 62));
+    assert(window.Add(10, 64));
+    const auto sample = window.Sample();
+    assert(sample.latest == 64 && sample.median == 62 && sample.minimum == 60 && sample.maximum == 64);
+    assert(sample.spanTicks == 111 && sample.count == 3);
 
+    window.Reset();
+    assert(!window.Add(0, 60));
+    assert(!window.Add(2 * configTICK_RATE_HZ + 1, 70));
+    assert(window.Count() == 1); // A gap longer than two seconds starts over.
+    assert(!window.Add(2 * configTICK_RATE_HZ + 2, 72));
+    assert(window.Add(2 * configTICK_RATE_HZ + 3, 74));
+    assert(window.Sample().latest == 74 && window.Sample().median == 72);
+  }
+
+  // Foreground remains unbounded past the scheduled 30-second deadline.
+  Reset();
+  events.push_back({0, Messages::Enable, std::nullopt});
+  stopAt = 35000;
+  {
+    Pinetime::Drivers::Hrs3300 sensor;
+    Controller controller;
+    Pinetime::Controllers::Settings settings;
+    Pinetime::Controllers::Battery battery;
+    activeSettings = &settings;
+    TestPpg::results.assign(400, 0);
+    HeartRateTask task {sensor, controller, settings, battery};
+    Run(task);
+    assert(sensor.reads.size() > 300);
+    assert(sensor.enables == 1 && sensor.disables == 0);
+    assert(controller.published.empty());
+  }
+
+  // Failure sentinels never wrap into a published BPM.
+  Reset();
+  events.push_back({0, Messages::Enable, std::nullopt});
+  TestPpg::results = {-1, -2, 0, 75};
+  {
+    Pinetime::Drivers::Hrs3300 sensor;
+    Controller controller;
+    Pinetime::Controllers::Settings settings;
+    Pinetime::Controllers::Battery battery;
+    activeSettings = &settings;
+    HeartRateTask task {sensor, controller, settings, battery};
+    Run(task);
+    assert(controller.published.size() == 1);
+    assert(controller.published.front().live);
+    assert(controller.published.front().sample.latest == 75);
+    assert(TestPpg::partialResets == 1);
+  }
+
+  // Task and ISR queue dispatch remain distinct.
+  Reset();
+  {
+    Pinetime::Drivers::Hrs3300 sensor;
+    Controller controller;
+    Pinetime::Controllers::Settings settings;
+    Pinetime::Controllers::Battery battery;
+    activeSettings = &settings;
+    HeartRateTask task {sensor, controller, settings, battery};
+    task.PushMessage(Messages::WakeUp);
+    interruptContext = true;
+    SCB->ICSR = 1;
+    task.PushMessage(Messages::WakeUp);
+    assert(taskSends == 1 && isrSends == 1 && isrYields == 1);
+  }
+
+  // A docked watch must not enable or read the sensor before the first sample.
+  Reset();
+  {
+    Pinetime::Drivers::Hrs3300 sensor;
+    Controller controller;
+    Pinetime::Controllers::Settings settings;
+    settings.interval = 30;
+    Pinetime::Controllers::Battery battery;
+    battery.powered = true;
+    activeSettings = &settings;
+    HeartRateTask task {sensor, controller, settings, battery};
+    Run(task);
+    assert(sensor.reads.empty() && sensor.enables == 0);
+    assert(controller.published.empty());
+    assert(HasPause(controller.schedules, Controller::Pause::Docked));
+  }
+
+  // A scheduled sample requires three consecutive fresh analyses and publishes
+  // the latest baseline with a median summary.
   Reset();
   stopAt = 32000;
-  settings.interval = 30;
-  TestPpg::results = {75};
-  Pinetime::Drivers::Hrs3300 backgroundSensor;
-  Controller backgroundController;
-  HeartRateTask background {backgroundSensor, backgroundController, settings, battery};
-  Run(background);
-  assert((backgroundSensor.reads == std::vector<TickType_t> {30820}));
-  assert(backgroundSensor.enables == 1 && backgroundSensor.disables == 1);
+  {
+    Pinetime::Drivers::Hrs3300 sensor;
+    Controller controller;
+    Pinetime::Controllers::Settings settings;
+    settings.interval = 30;
+    Pinetime::Controllers::Battery battery;
+    activeSettings = &settings;
+    TestPpg::results = {60, 120, 180};
+    HeartRateTask task {sensor, controller, settings, battery};
+    Run(task);
+    assert(sensor.reads.size() == 3);
+    assert(sensor.enables == 1 && sensor.disables == 1);
+    assert(controller.published.size() == 1);
+    const auto& sample = controller.published.front().sample;
+    assert(!controller.published.front().live);
+    assert(sample.latest == 180 && sample.median == 120 && sample.minimum == 60 && sample.maximum == 180);
+    assert(sample.count == 3 && sample.spanTicks <= 2 * configTICK_RATE_HZ);
+    assert(HasStatus(controller.statuses, Controller::States::Running));
+    assert(HasPause(controller.schedules, Controller::Pause::Waiting));
+  }
 
+  // Counting fresh analyses, not every 100 ms poll: only calls 0, 5 and 10
+  // contribute, while the sensor was read eleven times.
+  Reset();
+  stopAt = 32000;
+  {
+    Pinetime::Drivers::Hrs3300 sensor;
+    Controller controller;
+    Pinetime::Controllers::Settings settings;
+    settings.interval = 30;
+    Pinetime::Controllers::Battery battery;
+    activeSettings = &settings;
+    TestPpg::analysisInterval = 5;
+    TestPpg::results = {75, 75, 75};
+    HeartRateTask task {sensor, controller, settings, battery};
+    Run(task);
+    assert(sensor.reads.size() == 11);
+    assert(controller.published.size() == 1);
+    assert(controller.published.front().sample.count == 3);
+  }
+
+  // Live publishes a rolling count=3 sample after the first three analyses and
+  // must not be cut off by the 30-second scheduled deadline.
+  Reset();
+  stopAt = 35000;
+  {
+    Pinetime::Drivers::Hrs3300 sensor;
+    Controller controller;
+    Pinetime::Controllers::Settings settings;
+    settings.interval = 0;
+    Pinetime::Controllers::Battery battery;
+    activeSettings = &settings;
+    for (int i = 0; i < 400; ++i) {
+      TestPpg::results.push_back(static_cast<int>(80 + (i % 5)));
+    }
+    HeartRateTask task {sensor, controller, settings, battery};
+    Run(task);
+    const auto* complete = FirstLiveComplete(controller);
+    assert(complete != nullptr);
+    assert(complete->sample.count == 3);
+    assert(complete->sample.median >= 80 && complete->sample.median <= 84);
+    assert(complete->sample.spanTicks <= 2 * configTICK_RATE_HZ);
+    unsigned liveCompleteCount = 0;
+    for (const auto& published : controller.published) {
+      if (published.live && published.sample.count == 3) {
+        ++liveCompleteCount;
+      }
+    }
+    assert(liveCompleteCount > 1); // Rolling, not a one-shot burst.
+    assert(sensor.enables == 1 && sensor.disables == 0);
+    assert(sensor.reads.size() > 300);
+    assert(HasPause(controller.schedules, Controller::Pause::Measuring));
+  }
+
+  // Partial scheduled windows do not publish and leave an explicit failure
+  // beside the Waiting schedule.
   Reset();
   stopAt = 65000;
-  Pinetime::Drivers::Hrs3300 failedSensor;
-  Controller failedController;
-  HeartRateTask failed {failedSensor, failedController, settings, battery};
-  Run(failed);
-  assert(failedSensor.reads.size() == 301);
-  assert(failedSensor.reads.back() - failedSensor.reads.front() == 30 * configTICK_RATE_HZ);
-  assert(failedSensor.enables == 1 && failedSensor.disables == 1);
-  assert(std::none_of(failedController.updates.begin(), failedController.updates.end(), [](const auto& update) {
-    return update.first == Controller::States::Running;
-  }));
+  {
+    Pinetime::Drivers::Hrs3300 sensor;
+    Controller controller;
+    Pinetime::Controllers::Settings settings;
+    settings.interval = 30;
+    Pinetime::Controllers::Battery battery;
+    activeSettings = &settings;
+    TestPpg::results = {75, 75};
+    HeartRateTask task {sensor, controller, settings, battery};
+    Run(task);
+    assert(controller.published.empty());
+    assert(sensor.enables == 1 && sensor.disables == 1);
+    assert(HasStatus(controller.statuses, Controller::States::SignalUnstable));
+    assert(HasPause(controller.schedules, Controller::Pause::Waiting));
+  }
 
+  // A retained positive average with no current peak is not fresh, never
+  // counts toward the window, and cannot bypass the deadline.
   Reset();
-  events.push_back({0, Messages::Enable});
-  battery.powered = true;
-  Pinetime::Drivers::Hrs3300 dockedSensor;
-  Controller dockedController;
-  HeartRateTask docked {dockedSensor, dockedController, settings, battery};
-  Run(docked);
-  assert(dockedSensor.reads.empty() && dockedSensor.enables == 0);
-  std::puts("HeartRateTask regressions passed: cadence, wakeups, overruns, tick wrap, sentinel, queue context, background, timeout, dock.");
+  stopAt = 65000;
+  {
+    Pinetime::Drivers::Hrs3300 sensor;
+    Controller controller;
+    Pinetime::Controllers::Settings settings;
+    settings.interval = 30;
+    Pinetime::Controllers::Battery battery;
+    activeSettings = &settings;
+    TestPpg::results = {75, 75, 75};
+    TestPpg::freshFlags = {false, false, false};
+    HeartRateTask task {sensor, controller, settings, battery};
+    Run(task);
+    assert(controller.published.empty());
+    assert(HasStatus(controller.statuses, Controller::States::SignalUnstable));
+    assert(HasPause(controller.schedules, Controller::Pause::Waiting));
+  }
+
+  // A sensor read failure resets the active collection: two fresh analyses,
+  // a failed read, then two more must not complete a window.
+  Reset();
+  stopAt = 65000;
+  {
+    Pinetime::Drivers::Hrs3300 sensor;
+    sensor.invalidReads = {2};
+    Controller controller;
+    Pinetime::Controllers::Settings settings;
+    settings.interval = 30;
+    Pinetime::Controllers::Battery battery;
+    activeSettings = &settings;
+    TestPpg::results = {75, 75, 75, 75};
+    HeartRateTask task {sensor, controller, settings, battery};
+    Run(task);
+    assert(controller.published.empty());
+    assert(HasStatus(controller.statuses, Controller::States::SensorError));
+  }
+
+  // Ambient light likewise resets the partial collection.
+  Reset();
+  stopAt = 65000;
+  {
+    Pinetime::Drivers::Hrs3300 sensor;
+    Controller controller;
+    Pinetime::Controllers::Settings settings;
+    settings.interval = 30;
+    Pinetime::Controllers::Battery battery;
+    activeSettings = &settings;
+    TestPpg::results = {75, 75, 75, 75, 75};
+    TestPpg::ambientResults = {0, 0, 1, 0, 0};
+    HeartRateTask task {sensor, controller, settings, battery};
+    Run(task);
+    assert(controller.published.empty());
+    assert(HasStatus(controller.statuses, Controller::States::AmbientLight));
+  }
+
+  // A blocking sensor read can cross the deadline after the pre-read check.
+  Reset();
+  stopAt = 70000;
+  {
+    Pinetime::Drivers::Hrs3300 sensor;
+    sensor.readCost = 31 * configTICK_RATE_HZ;
+    Controller controller;
+    Pinetime::Controllers::Settings settings;
+    settings.interval = 30;
+    Pinetime::Controllers::Battery battery;
+    activeSettings = &settings;
+    TestPpg::results = {75};
+    HeartRateTask task {sensor, controller, settings, battery};
+    Run(task);
+    assert(controller.published.empty());
+    assert(sensor.reads.size() == 1);
+    assert(HasStatus(controller.statuses, Controller::States::SignalUnstable));
+    assert(HasPause(controller.schedules, Controller::Pause::Waiting));
+  }
+
+  // Switching from Live to a finite schedule ends the old continuous attempt.
+  Reset();
+  stopAt = 45000;
+  {
+    Pinetime::Drivers::Hrs3300 sensor;
+    Controller controller;
+    Pinetime::Controllers::Settings settings;
+    settings.interval = 0;
+    Pinetime::Controllers::Battery battery;
+    activeSettings = &settings;
+    TestPpg::results.assign(400, 75);
+    events.push_back({35000, Messages::BackgroundSettingsChanged, 30});
+    HeartRateTask task {sensor, controller, settings, battery};
+    Run(task);
+    assert(controller.invalidations == 1);
+    assert(sensor.enables == 1 && sensor.disables == 1);
+    assert(sensor.reads.back() <= 35000);
+    assert(HasPause(controller.schedules, Controller::Pause::Waiting));
+  }
+
+  for (const uint32_t seconds : {30U, 60U, 300U, 600U, 1800U}) {
+    Reset();
+    const TickType_t period = seconds * configTICK_RATE_HZ;
+    stopAt = 2 * period + 1000;
+    Pinetime::Drivers::Hrs3300 sensor;
+    Controller controller;
+    Pinetime::Controllers::Settings settings;
+    settings.interval = seconds;
+    Pinetime::Controllers::Battery battery;
+    TestPpg::results.assign(6, 80);
+    HeartRateTask task {sensor, controller, settings, battery};
+    Run(task);
+    assert(controller.published.size() == 2);
+    assert(sensor.reads.front() == period + 100);
+    assert(sensor.reads[3] == 2 * (period + 100));
+  }
+
+  std::puts("HeartRateTask regressions passed: cadence, wrap, ISR, pre-dock, window, polling, Live, step/median, partial, stale, "
+            "sensor/ambient, read-deadline, switch");
 }

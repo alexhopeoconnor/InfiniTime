@@ -1,6 +1,8 @@
 #pragma once
 
+#include <array>
 #include <atomic>
+#include "components/heartrate/HeartRateSample.h"
 #include <cstdint>
 #include <FreeRTOS.h>
 #include <components/ble/HeartRateService.h>
@@ -27,57 +29,77 @@ namespace Pinetime {
       enum class MeasurementMode : uint8_t { Idle, Background, Foreground };
       enum class ReadingStatus : uint8_t { Unavailable, Fresh, Stale };
 
-      HeartRateController() = default;
+      enum class Pause : uint8_t { Off, Docked, Waiting, Measuring };
+
+      struct Reading {
+        using States = HeartRateController::States;
+        using ReadingStatus = HeartRateController::ReadingStatus;
+        States state = States::Stopped;
+        MeasurementMode mode = MeasurementMode::Idle;
+        Pause pause = Pause::Off;
+        bool eligible = false;
+        TickType_t nextTick = 0;
+        HeartRateSample latest {};
+        // Newest first; only completed windows are retained.
+        std::array<HeartRateSample, 8> history {};
+        uint8_t historyCount = 0;
+
+        States State() const {
+          return state;
+        }
+
+        uint8_t HeartRate() const {
+          return latest.latest;
+        }
+
+        uint32_t LastValidHeartRateAgeSeconds(TickType_t now) const {
+          return eligible ? (now - latest.tick) / configTICK_RATE_HZ : 0;
+        }
+
+        ReadingStatus GetReadingStatus(TickType_t now) const {
+          if (!eligible || now - latest.tick > pdMS_TO_TICKS(120000)) {
+            return ReadingStatus::Unavailable;
+          }
+          return now - latest.tick <= pdMS_TO_TICKS(30000) ? ReadingStatus::Fresh : ReadingStatus::Stale;
+        }
+      };
+
       void Enable();
       void Disable();
       void OnBackgroundSettingsChanged();
-      void Update(States newState, uint8_t heartRate);
-      void SetMeasurementMode(MeasurementMode newMode);
-
-      void SetHeartRateTask(Applications::HeartRateTask* task);
+      void SetStatus(States state);
+      void SetSchedule(Pause reason, TickType_t nextTick = 0);
+      void InvalidateSession();
+      void Publish(const HeartRateSample& sample, bool live);
+      void SetMeasurementMode(MeasurementMode mode);
+      Reading Snapshot() const;
+      uint8_t HeartRate() const;
 
       States State() const {
-        return state;
+        return Snapshot().state;
       }
 
       MeasurementMode GetMeasurementMode() const {
-        return measurementMode;
-      }
-
-      uint8_t HeartRate() const {
-        return heartRate;
+        return Snapshot().mode;
       }
 
       bool HasValidHeartRate() const {
-        return hasValidHeartRate;
+        return Snapshot().eligible;
       }
 
       TickType_t LastValidHeartRateTick() const {
-        return lastValidHeartRateTick;
+        return Snapshot().latest.tick;
       }
 
       uint32_t LastValidHeartRateAgeSeconds(TickType_t now) const {
-        if (!hasValidHeartRate) {
-          return 0;
-        }
-        return (now - lastValidHeartRateTick) / configTICK_RATE_HZ;
+        return Snapshot().LastValidHeartRateAgeSeconds(now);
       }
 
       ReadingStatus GetReadingStatus(TickType_t now) const {
-        if (!hasValidHeartRate) {
-          return ReadingStatus::Unavailable;
-        }
-
-        const auto age = now - lastValidHeartRateTick;
-        if (age <= pdMS_TO_TICKS(30 * 1000)) {
-          return ReadingStatus::Fresh;
-        }
-        if (age <= pdMS_TO_TICKS(2 * 60 * 1000)) {
-          return ReadingStatus::Stale;
-        }
-        return ReadingStatus::Unavailable;
+        return Snapshot().GetReadingStatus(now);
       }
 
+      void SetHeartRateTask(Applications::HeartRateTask* task);
       void SetService(Pinetime::Controllers::HeartRateService* service);
 
 #ifdef ELIXIR_HR_STUDY
@@ -93,11 +115,7 @@ namespace Pinetime {
 
     private:
       Applications::HeartRateTask* task = nullptr;
-      States state = States::Stopped;
-      MeasurementMode measurementMode = MeasurementMode::Idle;
-      uint8_t heartRate = 0;
-      bool hasValidHeartRate = false;
-      TickType_t lastValidHeartRateTick = 0;
+      Reading reading {};
       Pinetime::Controllers::HeartRateService* service = nullptr;
 #ifdef ELIXIR_HR_STUDY
       Pinetime::Controllers::ElixirHrStudyService* studyService = nullptr;

@@ -1,6 +1,7 @@
 #include <lvgl/lvgl.h>
 #include "displayapp/screens/WatchFaceTerminal.h"
 #include "displayapp/screens/BatteryIcon.h"
+#include "displayapp/DisplayApp.h"
 #include "components/battery/BatteryController.h"
 #include "components/ble/BleController.h"
 #include "components/ble/NotificationManager.h"
@@ -12,7 +13,8 @@
 
 using namespace Pinetime::Applications::Screens;
 
-WatchFaceTerminal::WatchFaceTerminal(Controllers::DateTime& dateTimeController,
+WatchFaceTerminal::WatchFaceTerminal(DisplayApp& displayApp,
+                                     Controllers::DateTime& dateTimeController,
                                      const Controllers::Battery& batteryController,
                                      const Controllers::Ble& bleController,
                                      Controllers::NotificationManager& notificationManager,
@@ -20,6 +22,7 @@ WatchFaceTerminal::WatchFaceTerminal(Controllers::DateTime& dateTimeController,
                                      Controllers::HeartRateController& heartRateController,
                                      Controllers::MotionController& motionController)
   : currentDateTime {{}},
+    displayApp {displayApp},
     dateTimeController {dateTimeController},
     batteryController {batteryController},
     bleController {bleController},
@@ -62,13 +65,22 @@ WatchFaceTerminal::WatchFaceTerminal(Controllers::DateTime& dateTimeController,
 
   heartRateRow = lv_cont_create(container, nullptr);
   lv_cont_set_layout(heartRateRow, LV_LAYOUT_ROW_MID);
-  lv_cont_set_fit(heartRateRow, LV_FIT_TIGHT);
+  lv_cont_set_fit2(heartRateRow, LV_FIT_NONE, LV_FIT_TIGHT);
+  lv_obj_set_width(heartRateRow, 228);
   lv_obj_set_style_local_pad_left(heartRateRow, LV_CONT_PART_MAIN, LV_STATE_DEFAULT, 0);
   lv_obj_set_style_local_pad_right(heartRateRow, LV_CONT_PART_MAIN, LV_STATE_DEFAULT, 0);
   lv_obj_set_style_local_pad_top(heartRateRow, LV_CONT_PART_MAIN, LV_STATE_DEFAULT, 0);
   lv_obj_set_style_local_pad_bottom(heartRateRow, LV_CONT_PART_MAIN, LV_STATE_DEFAULT, 0);
   lv_obj_set_style_local_pad_inner(heartRateRow, LV_CONT_PART_MAIN, LV_STATE_DEFAULT, 2);
   lv_obj_set_style_local_bg_opa(heartRateRow, LV_CONT_PART_MAIN, LV_STATE_DEFAULT, LV_OPA_TRANSP);
+
+  heartRateRow->user_data = this;
+  lv_obj_set_click(heartRateRow, true);
+  lv_obj_set_event_cb(heartRateRow, [](lv_obj_t* row, lv_event_t event) {
+    if (event == LV_EVENT_SHORT_CLICKED) {
+      static_cast<WatchFaceTerminal*>(row->user_data)->displayApp.StartApp(Apps::HeartRateDetails, DisplayApp::FullRefreshDirections::Up);
+    }
+  });
 
   heartbeatIcon = lv_label_create(heartRateRow, nullptr);
   lv_obj_set_style_local_text_font(heartbeatIcon, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, &jetbrains_mono_bold_20);
@@ -173,12 +185,13 @@ void WatchFaceTerminal::Refresh() {
         lastHeartRatePulsePhase = false;
       }
     } else {
-      heartbeat = heartRateController.HeartRate();
-      heartbeatRunning = heartRateController.State() != Controllers::HeartRateController::States::Stopped;
+      const auto reading = heartRateController.Snapshot();
+      heartbeat = reading.HeartRate();
+      heartbeatRunning = reading.pause == Controllers::HeartRateController::Pause::Measuring;
       const auto now = xTaskGetTickCount();
-      heartRateAgeSeconds = LastHeartRateAgeSeconds(heartRateController, now);
-      const auto heartRateStatus = GetHeartRateReadingStatus(heartRateController, now);
-      const auto acquisitionStatus = GetHeartRateAcquisitionStatus(heartRateController);
+      heartRateAgeSeconds = LastHeartRateAgeSeconds(reading, now);
+      const auto heartRateStatus = GetHeartRateReadingStatus(reading, now);
+      const auto acquisitionStatus = GetHeartRateAcquisitionStatus(reading);
       const bool activeAcquisitionIsDegraded = acquisitionStatus != HeartRateAcquisitionStatus::Stopped &&
                                                acquisitionStatus != HeartRateAcquisitionStatus::Running;
       const bool heartRatePulsePhase = acquisitionStatus == HeartRateAcquisitionStatus::Acquiring &&
@@ -224,7 +237,7 @@ void WatchFaceTerminal::Refresh() {
             case HeartRateReadingStatus::Fresh:
               lv_obj_set_style_local_text_color(heartbeatIcon, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, Colors::green);
               lv_obj_set_style_local_text_color(heartbeatValue, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, Colors::green);
-              lv_label_set_text_fmt(heartbeatValue, "%d", heartbeat.Get());
+              lv_label_set_text_fmt(heartbeatValue, "%d +%lus", heartbeat.Get(), static_cast<unsigned long>(heartRateAgeSeconds.Get()));
               break;
             case HeartRateReadingStatus::Stale:
               lv_obj_set_style_local_text_color(heartbeatIcon, LV_LABEL_PART_MAIN, LV_STATE_DEFAULT, Colors::orange);

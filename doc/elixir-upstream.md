@@ -1,6 +1,6 @@
 # ElixirTime upstream reconciliation
 
-Reviewed upstream snapshot: `840348c7541c78adbc996c905528debaf5d46669`, refreshed 2026-11-28. Local `main` mirrors this snapshot. Product ancestry was fast-forwarded from `cd4ef8d6` through maintenance `3b029bd5`; release preparation is `maintenance/release-1.16.13`. Research branches are preserved; PPGv2 is parked.
+Reviewed upstream snapshot: `840348c7541c78adbc996c905528debaf5d46669`, refreshed 2026-11-28. Local `main` mirrors this snapshot. Product ancestry was fast-forwarded from `cd4ef8d6` through maintenance `3b029bd5`; release preparation is `maintenance/release-1.16.14`. Research branches are preserved; PPGv2 is parked.
 
 The upstream compare range diverges from the stable tag, so an already-covered change can appear here even when its equivalent is present in the 1.16.1-based source. Disposition is based on actual enabled code, not ancestry alone. This is a release-preparation record: source tests and hardware/battery evidence are separate gates.
 
@@ -90,3 +90,7 @@ preserved unchanged; no estimator changes are included in this candidate.
 ## Release boundaries
 
 Retain the corrected baseline estimator, bounded scheduled acquisition, dock suspension, live-only standard HR data, two-minute expiry and persisted Settings layout. Keep telemetry behind an explicit study profile. Do not add additional watch faces, migrate alarm storage, upgrade the compiler, or install a persistent desktop companion in this candidate.
+
+The 1.16.14 candidate preserves the baseline FFT, thresholds and averages.
+Its fresh-peak metadata, scheduled window and Terminal reading details are
+local changes. The overlapping analyses share raw samples.

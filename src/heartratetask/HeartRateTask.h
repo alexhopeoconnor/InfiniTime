@@ -5,6 +5,7 @@
 #include <task.h>
 #include <queue.h>
 #include <components/heartrate/Ppg.h>
+#include "heartratetask/HeartRateWindow.h"
 #include "heartratetask/SamplingCadence.h"
 #ifdef ELIXIR_HR_STUDY
   #include <components/heartrate/HrStudyRecord.h>
@@ -58,10 +59,13 @@ namespace Pinetime {
       enum class States : uint8_t { Disabled, Waiting, BackgroundMeasuring, ForegroundMeasuring };
       static void Process(void* instance);
       void HandleSensorData();
-      void HandleMeasurementTimeout(bool reportSignalFailure);
+      bool FinishIfTimedOut(TickType_t now);
+      void FinishScheduledAttempt(TickType_t nextPeriodStartsAt);
       void StartMeasurement();
       void StopMeasurement();
       void UpdateMeasurementMode();
+      void UpdateSchedule();
+      bool ScheduledAttempt() const;
 
 #ifdef ELIXIR_HR_STUDY
       void ResetStudyMeasurementStats();
@@ -75,10 +79,9 @@ namespace Pinetime {
       [[nodiscard]] std::optional<TickType_t> BackgroundMeasurementInterval() const;
       TickType_t CurrentTaskDelay();
 
-      TaskHandle_t taskHandle;
-      QueueHandle_t messageQueue;
-      bool valueCurrentlyShown;
-      bool measurementSucceeded;
+      TaskHandle_t taskHandle = nullptr;
+      QueueHandle_t messageQueue = nullptr;
+      bool valueCurrentlyShown = false;
       bool manualMeasurementRequested = false;
       States state = States::Disabled;
       SamplingCadence<configTICK_RATE_HZ, Controllers::Ppg::deltaTms> samplingCadence;
@@ -87,8 +90,9 @@ namespace Pinetime {
       Controllers::Settings& settings;
       const Controllers::Battery& battery;
       Controllers::Ppg ppg;
-      TickType_t lastMeasurementTime;
-      TickType_t measurementStartTime;
+      HeartRateWindow activeWindow;
+      TickType_t lastMeasurementTime = 0;
+      TickType_t measurementStartTime = 0;
 #ifdef ELIXIR_HR_STUDY
       Controllers::MotionController& motionController;
       Controllers::HrStudyBuffer<128> studyBuffer;

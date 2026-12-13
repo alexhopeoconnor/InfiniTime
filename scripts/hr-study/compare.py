@@ -27,6 +27,7 @@ def main() -> int:
   columns = (
       ("label", "label"),
       ("algorithm", "algorithm"),
+      ("policy", "acquisition_policy"),
       ("windows", "measurement_windows"),
       ("accepted", "accepted_windows"),
       ("rate", "acceptance_rate"),

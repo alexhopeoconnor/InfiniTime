@@ -153,25 +153,25 @@ int8_t Ppg::Preprocess(uint16_t hrs, uint16_t als) {
   return 0;
 }
 
-int Ppg::HeartRate() {
+Ppg::Result Ppg::HeartRate() {
   if (dataIndex < dataLength) {
     if (!enoughData) {
-      return -2;
+      return {-2, false, false};
     }
-    return 0;
+    return {0, false, false};
   }
   enoughData = true;
   // Consume the pending reset before processing: an invalid spectrum can
   // request another reset for the next analysis.
   const bool reset = resetSpectralAvg;
   resetSpectralAvg = false;
-  const int hr = ProcessHeartRate(reset);
+  const Result result = ProcessHeartRate(reset);
   // Make room for overlapWindow number of new samples
   for (int idx = 0; idx < dataLength - overlapWindow; idx++) {
     dataHRS[idx] = dataHRS[idx + overlapWindow];
   }
   dataIndex = dataLength - overlapWindow;
-  return hr;
+  return result;
 }
 
 void Ppg::Reset(bool resetDaqBuffer) {
@@ -190,7 +190,7 @@ void Ppg::Reset(bool resetDaqBuffer) {
 
 // Pass init == true to reset spectral averaging.
 // Returns -1 (Reset Acquisition), 0 (Unable to obtain HR) or HR (BPM).
-int Ppg::ProcessHeartRate(bool init) {
+Ppg::Result Ppg::ProcessHeartRate(bool init) {
   std::copy(dataHRS.begin(), dataHRS.end(), vReal.begin());
   Detrend(vReal);
   Filter30to240(vReal);
@@ -246,6 +246,9 @@ int Ppg::ProcessHeartRate(bool init) {
   }
   // Set the ambient light threshold and return HR in BPM
   alsThreshold = static_cast<uint16_t>(alsValue * alsFactor);
+  // Record whether this spectrum produced a fresh peak before the running
+  // average can retain an older positive value.
+  const bool freshPeak = peakLocation > 0.0f;
   // Get current average HR. If HR reduced to zero, return -1 (reset) else HR
   peakLocation = HeartRateAverage(peakLocation);
   int rtn = -1;
@@ -255,7 +258,7 @@ int Ppg::ProcessHeartRate(bool init) {
     lastPeakLocation = peakLocation;
     rtn = static_cast<int>((peakLocation * 60.0f) + 0.5f);
   }
-  return rtn;
+  return {rtn, true, freshPeak};
 }
 
 void Ppg::SpectrumAverage(const float* data, float* spectrum, int length, bool reset) {

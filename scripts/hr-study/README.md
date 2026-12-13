@@ -5,6 +5,15 @@ It must not be used with the PPGv2 protocol 4 diagnostic firmware. The corrected
 baseline build is `1.16.12`; label new captures `baseline-fixed-1.16.12-*` so
 they remain distinguishable from the original `1.16.9` captures.
 
+For the 1.16.14 study candidate pass `--study-provenance /path/to/study/elixir-build-provenance.json`
+to `record-prepared.sh`. The recorder records the declared source and policy in
+the private session and checks the connected firmware revision before capture.
+The scheduled `baseline-fresh3-v1` outcome covers the whole three-analysis
+attempt. In Live, the accepted outcome is the first fresh estimate during the
+attempt. The BPM field always contains a baseline estimate. Window medians
+and history are display-only. Compare each policy separately. Older sessions
+with no policy are labelled `unrecorded` and require independent provenance.
+
 This directory is a local comparison instrument, not a companion service. A
 dedicated firmware build (`-DELIXIR_HR_STUDY=ON`) exposes a private,
 unadvertised GATT service only to the already-paired desktop while a bounded

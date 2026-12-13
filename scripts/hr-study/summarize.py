@@ -77,6 +77,8 @@ def summary(path: Path) -> dict[str, Any]:
       "file": str(path),
       "label": start.get("label"),
       "algorithm": start.get("algorithm"),
+      "acquisition_policy": start.get("acquisition_policy", "unrecorded"),
+      "candidate_source": start.get("candidate_source"),
       "elapsed_seconds": end.get("elapsed_seconds"),
       "measurement_windows": len(records),
       "accepted_windows": len(accepted),

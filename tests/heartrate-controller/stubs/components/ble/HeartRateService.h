@@ -7,7 +7,10 @@ namespace Pinetime::Controllers {
   public:
     unsigned notifications = 0;
 
-    void OnNewHeartRateValue(uint8_t) {
+    uint8_t lastBpm = 0;
+
+    void OnNewHeartRateValue(uint8_t bpm) {
+      lastBpm = bpm;
       ++notifications;
     }
   };

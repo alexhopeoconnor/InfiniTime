@@ -26,7 +26,8 @@ namespace Pinetime {
 
       class WatchFaceTerminal : public Screen {
       public:
-        WatchFaceTerminal(Controllers::DateTime& dateTimeController,
+        WatchFaceTerminal(DisplayApp& displayApp,
+                          Controllers::DateTime& dateTimeController,
                           const Controllers::Battery& batteryController,
                           const Controllers::Ble& bleController,
                           Controllers::NotificationManager& notificationManager,
@@ -69,6 +70,7 @@ namespace Pinetime {
         lv_obj_t* heartbeatValue;
         lv_obj_t* connectState;
 
+        DisplayApp& displayApp;
         Controllers::DateTime& dateTimeController;
         const Controllers::Battery& batteryController;
         const Controllers::Ble& bleController;
@@ -87,7 +89,8 @@ namespace Pinetime {
       static constexpr const char* name = "Terminal";
 
       static Screens::Screen* Create(AppControllers& controllers) {
-        return new Screens::WatchFaceTerminal(controllers.dateTimeController,
+        return new Screens::WatchFaceTerminal(*controllers.displayApp,
+                                              controllers.dateTimeController,
                                               controllers.batteryController,
                                               controllers.bleController,
                                               controllers.notificationManager,

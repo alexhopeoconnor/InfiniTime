@@ -18,7 +18,7 @@ import textwrap
 import zipfile
 
 
-VERSION = "1.16.13"
+VERSION = "1.16.14"
 IMGTOOL_PATH = "/opt/mcuboot/scripts/imgtool.py"
 IMGTOOL_SHA256 = "93b262777a50359b34d67431c9613c3b9d6507c5e7ba720d07c2d2f1e10a767b"
 MCUBOOT_COMMIT = "cf5810201c84d6e266aeda2abdab80854066ac08"
@@ -134,6 +134,8 @@ def write_map(path: Path, *, study: bool) -> None:
       "src/displayapp/screens/WatchFaceTerminal.cpp.o",
       "                0x0000000000000000 WatchFaceTerminal::Refresh()",
   ]
+  if "-app-" in path.name:
+    lines.append("                0x00012000 Pinetime::Applications::Screens::HeartRateDetails::Refresh()")
   if study:
     lines += [
         "src/components/ble/ElixirHrStudyService.cpp.o",

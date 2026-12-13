@@ -36,6 +36,7 @@
 #include "displayapp/screens/settings/SettingSetDateTime.h"
 #include "displayapp/screens/settings/SettingChimes.h"
 #include "displayapp/screens/settings/SettingHeartRate.h"
+#include "displayapp/screens/HeartRateDetails.h"
 #include "displayapp/screens/settings/SettingShakeThreshold.h"
 #include "displayapp/screens/settings/SettingBluetooth.h"
 #include "displayapp/screens/settings/SettingOTA.h"
@@ -308,7 +309,7 @@ void DisplayApp::Refresh() {
         }
         // Since the active screen is not really an app, go back to Clock.
         if (currentApp == Apps::Launcher || currentApp == Apps::Notifications || currentApp == Apps::NotificationsPreview ||
-            currentApp == Apps::QuickSettings || currentApp == Apps::Settings) {
+            currentApp == Apps::QuickSettings || currentApp == Apps::Settings || currentApp == Apps::HeartRateDetails) {
           LoadScreen(Apps::Clock, DisplayApp::FullRefreshDirections::None);
           appStackDirections.Reset();
           returnAppStack.Reset();
@@ -591,6 +592,9 @@ void DisplayApp::LoadScreen(Apps app, DisplayApp::FullRefreshDirections directio
       break;
     case Apps::SettingWakeUp:
       currentScreen = std::make_unique<Screens::SettingWakeUp>(settingsController);
+      break;
+    case Apps::HeartRateDetails:
+      currentScreen = std::make_unique<Screens::HeartRateDetails>(heartRateController);
       break;
     case Apps::SettingHeartRate:
       currentScreen = std::make_unique<Screens::SettingHeartRate>(settingsController, heartRateController);

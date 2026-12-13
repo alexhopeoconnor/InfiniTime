@@ -5,13 +5,10 @@ ElixirTime is the deliberately small PineTime firmware on the
 tag, with `upstream` kept as the official repository remote.
 
 The device continues to use the established InfiniTime BLE device identity for
-phone compatibility. Its standard Device Information **software revision** is
-`ElixirTime`, while this corrected baseline's firmware revision is `1.16.12`; the Terminal watch face
-identifies the customised firmware as `elixir@time`. Normal release candidate
-`1.16.13` retains the corrected baseline; `1.16.12` remains the archived study
-reference. These independent,
-visible identifiers make a successful custom flash distinguishable from an
-upstream `1.16.1` image.
+phone compatibility. The Device Information service reports software revision
+`ElixirTime` and candidate firmware revision `1.16.14`. The Terminal face
+shows `elixir@time`. The preceding normal candidate was `1.16.13` and the
+archived corrected baseline study used `1.16.12`.
 
 The `research/baseline-validation` branch starts from baseline `cd4ef8d6`
 (`1.16.9`). It retains that estimator and its study protocol 3, with focused
@@ -89,9 +86,26 @@ signal, excessive ambient light, and an HRS3300 communication failure. A
 scheduled sample has a 30-second attempt window. Intervals longer than that
 retain their start-to-start cadence; a failed 30-second sample waits for the
 next interval instead of restarting continuously. `Live` deliberately keeps
-sampling until it is changed to another option or Off. The firmware retains
-only the latest verified value and its age; it does **not** yet maintain a
-heart-rate history.
+sampling until it is changed to another option or Off. Scheduled acquisition in 1.16.14 requires three consecutive analyses
+whose newest spectral peak passed the existing quality gates. Their end times
+must fit within two seconds. A rejected analysis or sensor failure clears the
+partial window. A retained positive average alone cannot renew a reading.
+Live publishes each fresh baseline estimate and builds a rolling summary.
+
+Tap the HR row for Latest, Window and History. Latest is the newest accepted
+baseline output. Window shows the median and range of three overlapping
+baseline outputs, their span and age. Freshness is measured from acquisition:
+fresh through 30 seconds, stale through 120, then unavailable. The history
+holds the last eight completed windows in RAM, newest first, with at most one
+entry every 30 seconds in Live. Changing interval or docking ends the current
+session. The details button pages through older entries, and normal back and
+sleep controls work. Viewing details does not start a measurement.
+
+A changed latest estimate can generate a standard HRS notification while
+the phone is connected and subscribed. Equal estimates refresh the watch age
+without a notification. A direct HRS read returns the retained BPM without
+an age field. Gadgetbridge receipt times therefore cannot reconstruct every
+acquisition or gap. The watch never replays its RAM history to the phone.
 
 The Terminal face uses the built-in compact icon glyphs rather than long
 `[LABEL]` prefixes. Its single top prompt and abbreviated status rows reserve
