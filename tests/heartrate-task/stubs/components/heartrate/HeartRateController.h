@@ -34,6 +34,7 @@ namespace Pinetime::Controllers {
     States State() const {
       return statuses.empty() ? States::Stopped : statuses.back();
     }
+
     void SetHeartRateTask(Applications::HeartRateTask*) {
     }
 
