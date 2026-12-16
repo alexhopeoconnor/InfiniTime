@@ -301,13 +301,16 @@ void HeartRateTask::Work() {
       newState = States::Disabled;
     }
 
-    // Apply state transition (switch sensor on/off)
-    if ((newState == States::ForegroundMeasuring || newState == States::BackgroundMeasuring) &&
-        (state == States::Waiting || state == States::Disabled)) {
-      StartMeasurement();
-    } else if ((newState == States::Waiting || newState == States::Disabled) &&
-               (state == States::ForegroundMeasuring || state == States::BackgroundMeasuring)) {
-      StopMeasurement();
+    // A change between foreground and background also starts a new attempt.
+    // Do not carry a manual measurement's old deadline or PPG state into the
+    // finite background schedule when the display sleeps.
+    if (newState != state) {
+      if (state == States::ForegroundMeasuring || state == States::BackgroundMeasuring) {
+        StopMeasurement();
+      }
+      if (newState == States::ForegroundMeasuring || newState == States::BackgroundMeasuring) {
+        StartMeasurement();
+      }
     }
     state = newState;
     UpdateMeasurementMode();

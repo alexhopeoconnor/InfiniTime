@@ -11,6 +11,8 @@ baseline BPM is published only after that window completes. Rejected peaks,
 partial attempts and sensor failures cannot renew an older reading. Live
 continues sampling and publishes each fresh baseline result. Equal readings
 refresh the watch's age but retain changed-value-only HRS notifications.
+Changing between legacy foreground and background measurement also starts a
+fresh attempt, so sleeping after a manual request cannot reuse its deadline.
 
 Tap the Terminal HR row to inspect Latest, Window and History. Window displays
 the median, range, span and age of three overlapping outputs. Up to eight

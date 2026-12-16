@@ -134,5 +134,37 @@ int main() {
       assert(first.bpm == 0 && scheduledController.published.empty());
     }
   }
-  std::puts("HR study profile: accepted outcome and acknowledgement passed");
+  // Sleep closes the old manual attempt as interrupted. The scheduled
+  // attempt has a separate deadline, outcome and acknowledged sequence.
+  Reset();
+  stopAt = 68000;
+  events.push_back({0, Messages::StudyStart});
+  events.push_back({0, Messages::Enable});
+  events.push_back({35000, Messages::GoToSleep});
+  events.push_back({36000, Messages::StudyAcknowledgement});
+  events.push_back({67000, Messages::StudyAcknowledgement});
+  {
+    Pinetime::Drivers::Hrs3300 transitionSensor;
+    Controller transitionController;
+    Pinetime::Controllers::Settings schedule;
+    schedule.interval = 30;
+    Pinetime::Controllers::ElixirHrStudyService retained;
+    transitionController.studyService = &retained;
+    transitionController.requestedStudyDurationSeconds = 90;
+    HeartRateTask transition {transitionSensor, transitionController, schedule, battery, motion};
+    transition.Start();
+    try {
+      transition.Work();
+    } catch (EndRun&) {
+    }
+    assert(retained.records.size() == 2 && retained.acknowledged && !retained.hasPendingAcknowledgement);
+    const auto& manual = retained.records[0];
+    const auto& scheduled = retained.records[1];
+    assert(manual.sequence == 0 && manual.watchTick == 35000 && manual.flags == 0x02);
+    assert(manual.outcome == static_cast<uint8_t>(Pinetime::Controllers::HrStudyOutcome::Interrupted));
+    assert(scheduled.sequence == 1 && scheduled.watchTick == 35200 + 30 * configTICK_RATE_HZ && scheduled.flags == 0x01);
+    assert(scheduled.outcome == static_cast<uint8_t>(Pinetime::Controllers::HrStudyOutcome::SignalUnstable));
+    assert(manual.bpm == 0 && scheduled.bpm == 0);
+  }
+  std::puts("HR study profile: accepted/interrupted outcomes, independent deadlines and acknowledgement passed");
 }
