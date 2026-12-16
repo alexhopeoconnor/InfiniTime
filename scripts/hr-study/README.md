@@ -2,17 +2,19 @@
 
 This checkout's recorder matches the baseline's single-frame **protocol 3**.
 It must not be used with the PPGv2 protocol 4 diagnostic firmware. The corrected
-baseline build is `1.16.12`; label new captures `baseline-fixed-1.16.12-*` so
-they remain distinguishable from the original `1.16.9` captures.
+historical baseline build is `1.16.12`; use `baseline-fixed-1.16.12-*` only
+when recording that firmware, distinct from the original `1.16.9` captures.
+Label candidate captures with their version and acquisition policy instead.
 
 For the 1.16.14 study candidate pass `--study-provenance /path/to/study/elixir-build-provenance.json`
 to `record-prepared.sh`. The recorder records the declared source and policy in
 the private session and checks the connected firmware revision before capture.
 The scheduled `baseline-fresh3-v1` outcome covers the whole three-analysis
 attempt. In Live, the accepted outcome is the first fresh estimate during the
-attempt. The BPM field always contains a baseline estimate. Window medians
-and history are display-only. Compare each policy separately. Older sessions
-with no policy are labelled `unrecorded` and require independent provenance.
+attempt. An accepted record's BPM field contains the newest baseline estimate;
+failure records carry zero. Window medians and history are display-only.
+Compare each policy separately. Older sessions with no policy are labelled
+`unrecorded` and require independent provenance.
 
 This directory is a local comparison instrument, not a companion service. A
 dedicated firmware build (`-DELIXIR_HR_STUDY=ON`) exposes a private,
@@ -21,7 +23,7 @@ study is in progress. Normal ElixirTime builds do not contain this service.
 
 The service has an encrypted control characteristic (`START`, `STOP`, `FLUSH`,
 and a compact sequence `ACK`) plus a 20-byte indication-only record
-characteristic. Each record represents one completed HR measurement window:
+characteristic. Each record represents one acquisition-attempt outcome:
 accepted BPM or a reason it failed, PPG summary, compact motion/step/ambient
 context, and the watch tick. It is never raw PPG and is never a replacement
 for the standard live Heart Rate Service.
@@ -36,10 +38,13 @@ worker are ready. Its drain quiet period begins only after that `FLUSH` write
 is accepted, so a delayed first retained indication cannot be mistaken for an
 empty FIFO. If an ACK write fails, the logger does not send `STOP`; it
 reconnects and retries the retained front record. A retry may therefore repeat
-a sequence, which the logger
-deduplicates while still acknowledging it. Amber `buf` means the watch is
-collecting while the desktop is absent, blue `tx` / `ack` means an indication
-or host acknowledgement is pending, and green `ok` means no record awaits
+a sequence, which the logger deduplicates while still acknowledging it. A failed file write or `fsync`
+is rolled back before retry; if rollback also fails, recording fails without
+acknowledging that row. Preserve the failed log and the watch's pending FIFO
+for recovery. Do not start a new study, which clears that FIFO.
+
+Amber `buf` means the watch is collecting while the desktop is absent; blue
+`tx` / `ack` means an indication or host acknowledgement is pending, and green `ok` means no record awaits
 host acknowledgement. `START` carries a capture lease of at most 45 minutes.
 When that lease expires the watch stops adding study records but retains its
 FIFO for a later `FLUSH` and durable ACK; `STOP` then ends the temporary
@@ -51,9 +56,10 @@ before the lease is acknowledged discards pending RAM records.
 
 Python runs only inside the image built from this directory. The recording
 container has no network, no capabilities, a read-only root filesystem, a
-small temporary filesystem, and only three host mounts: the read-only local
-BlueZ D-Bus socket, the private output directory, and the read-only current
-recorder script. The summary and comparison wrappers likewise mount their
+small temporary filesystem, and three required host mounts: the read-only
+local BlueZ D-Bus socket, the private output directory, and the read-only
+current recorder script. Candidate captures add one read-only provenance
+file mount. The summary and comparison wrappers likewise mount their
 current local analysis scripts read-only. This keeps execution inside Docker
 while preventing an offline image from silently running stale reviewed code.
 It does not scan, pair, listen on a port, change Bluetooth settings, or flash firmware. The container

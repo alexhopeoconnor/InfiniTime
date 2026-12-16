@@ -61,19 +61,36 @@ def utc_now() -> str:
 class JsonlWriter:
   def __init__(self, path: Path) -> None:
     descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    self._file = os.fdopen(descriptor, "w", encoding="utf-8")
+    self._file = os.fdopen(descriptor, "wb", buffering=0)
+    self._failed = False
 
   def write(self, event: dict[str, Any]) -> None:
     timestamp = utc_now()
     event["host_time_utc"] = timestamp
     if event.get("event") == "measurement":
       event["arrival_utc"] = timestamp
-    self._file.write(json.dumps(event, separators=(",", ":"), sort_keys=True) + "\n")
-    self._file.flush()
-    # The watch keeps its FIFO entry until the recorder ACKs its sequence.
-    # A Python flush alone only reaches the kernel page cache; force it to
-    # storage before an acknowledgement can be sent for this event.
-    os.fsync(self._file.fileno())
+    if self._failed:
+      raise OSError("Recording cannot continue after a failed write rollback")
+    payload = memoryview((json.dumps(event, separators=(",", ":"), sort_keys=True) + "\n").encode("utf-8"))
+    offset = self._file.tell()
+    try:
+      while payload:
+        written = self._file.write(payload)
+        if not written:
+          raise OSError("Recording write made no progress")
+        payload = payload[written:]
+      # ACK is permitted only after the whole row reaches durable storage.
+      os.fsync(self._file.fileno())
+    except OSError:
+      # A partial write or failed fsync may have left a row in the file. Undo
+      # it before retrying so the retained watch record cannot be counted twice.
+      try:
+        self._file.seek(offset)
+        self._file.truncate()
+        os.fsync(self._file.fileno())
+      except OSError:
+        self._failed = True
+      raise
 
   def close(self) -> None:
     self._file.close()
@@ -251,28 +268,28 @@ async def record(
         }
     )
 
-  writer.write(
-      {
-          "event": "session_start",
-          "schema_version": SCHEMA_VERSION,
-          "address": address,
-          "adapter": adapter,
-          "duration_seconds": duration_seconds,
-          "watch_capture_lease_seconds": duration_seconds,
-          "watch_capture_lease_max_seconds": MAX_STUDY_CAPTURE_SECONDS,
-          "return_grace_seconds": return_grace_seconds,
-          "label": label,
-          "algorithm": algorithm,
-          "acquisition_policy": provenance["acquisition_policy"] if provenance else "unrecorded",
-          "candidate_source": provenance["source"]["head"] if provenance else None,
-          "candidate_version": provenance["source"]["version"] if provenance else None,
-          "watch_tick_hz": 1024,
-          "study_service": STUDY_SERVICE,
-          "record_characteristic": STUDY_RECORD,
-      }
-  )
-
   try:
+    writer.write(
+        {
+            "event": "session_start",
+            "schema_version": SCHEMA_VERSION,
+            "address": address,
+            "adapter": adapter,
+            "duration_seconds": duration_seconds,
+            "watch_capture_lease_seconds": duration_seconds,
+            "watch_capture_lease_max_seconds": MAX_STUDY_CAPTURE_SECONDS,
+            "return_grace_seconds": return_grace_seconds,
+            "label": label,
+            "algorithm": algorithm,
+            "acquisition_policy": provenance["acquisition_policy"] if provenance else "unrecorded",
+            "candidate_source": provenance["source"]["head"] if provenance else None,
+            "candidate_version": provenance["source"]["version"] if provenance else None,
+            "watch_tick_hz": 1024,
+            "study_service": STUDY_SERVICE,
+            "record_characteristic": STUDY_RECORD,
+        }
+    )
+
     while (remaining_recovery_seconds := recovery_deadline - monotonic()) > 0:
       connection_attempts += 1
       attempt = connection_attempts
@@ -323,7 +340,7 @@ async def record(
             accepted_records += 1
           if recovered_connection:
             recovered_records += 1
-          # JsonlWriter.write() flushes before this queue entry is visible to
+          # JsonlWriter.write() fsyncs before this queue entry is visible to
           # the ACK worker. The watch will keep the front record until this
           # write-with-response succeeds.
           acknowledgements.put_nowait(sequence)
@@ -418,14 +435,18 @@ async def record(
           if subscribed:
             try:
               await client.stop_notify(STUDY_RECORD)
-              writer.write({"event": "indications_unsubscribed", "attempt": attempt})
+              with contextlib.suppress(OSError):
+                writer.write({"event": "indications_unsubscribed", "attempt": attempt})
             except Exception as error:
-              writer.write({"event": "stop_notify_error", "attempt": attempt, "error": f"{type(error).__name__}: {error}"})
+              with contextlib.suppress(OSError):
+                writer.write({"event": "stop_notify_error", "attempt": attempt, "error": f"{type(error).__name__}: {error}"})
           try:
             await client.disconnect()
-            writer.write({"event": "disconnected", "attempt": attempt})
+            with contextlib.suppress(OSError):
+              writer.write({"event": "disconnected", "attempt": attempt})
           except Exception as error:
-            writer.write({"event": "disconnect_error", "attempt": attempt, "error": f"{type(error).__name__}: {error}"})
+            with contextlib.suppress(OSError):
+              writer.write({"event": "disconnect_error", "attempt": attempt, "error": f"{type(error).__name__}: {error}"})
         if acknowledgement_task is not None:
           acknowledgement_task.cancel()
           with contextlib.suppress(asyncio.CancelledError):
@@ -438,23 +459,25 @@ async def record(
         await asyncio.sleep(retry_delay)
     return 0 if collection_complete else 1
   finally:
-    writer.write(
-        {
-            "event": "session_end",
-            "elapsed_seconds": round(monotonic() - started, 3),
-            "received_records": received_records,
-            "accepted_records": accepted_records,
-            "recovered_records": recovered_records,
-            "duplicate_records": duplicate_records,
-            "connection_attempts": connection_attempts,
-            "connection_losses": connection_losses,
-            "target_duration_seconds": duration_seconds,
-            "return_grace_seconds": return_grace_seconds,
-            "collection_complete": collection_complete,
-            "recovery_grace_expired": not collection_complete and monotonic() >= recovery_deadline,
-        }
-    )
-    writer.close()
+    try:
+      writer.write(
+          {
+              "event": "session_end",
+              "elapsed_seconds": round(monotonic() - started, 3),
+              "received_records": received_records,
+              "accepted_records": accepted_records,
+              "recovered_records": recovered_records,
+              "duplicate_records": duplicate_records,
+              "connection_attempts": connection_attempts,
+              "connection_losses": connection_losses,
+              "target_duration_seconds": duration_seconds,
+              "return_grace_seconds": return_grace_seconds,
+              "collection_complete": collection_complete,
+              "recovery_grace_expired": not collection_complete and monotonic() >= recovery_deadline,
+          }
+      )
+    finally:
+      writer.close()
 
 
 def parse_args() -> argparse.Namespace:

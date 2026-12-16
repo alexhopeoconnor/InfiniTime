@@ -29,7 +29,7 @@ policy must record their candidate provenance; see scripts/hr-study/README.md.
 The user has explicitly authorised one narrow exception: temporary
 `ELIXIR_HR_STUDY` comparison firmware may expose the private, unadvertised
 Elixir HR Study GATT service. It is compiled out by default, captures one
-20-byte completed-window summary at a time, and is only for a bounded Docker
+20-byte acquisition-attempt summary at a time, and is only for a bounded Docker
 recorder session with the phone Bluetooth off. A study record is retained until
 the recorder has durably written JSONL and explicitly acknowledges its
 sequence; BLE indication confirmation alone is never sufficient. Do not turn

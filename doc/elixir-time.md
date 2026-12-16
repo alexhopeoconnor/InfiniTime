@@ -48,9 +48,12 @@ layout is compatibility data, and unused values are harmless.
 
 ## Heart-rate behaviour
 
-The HRS3300 supplies a best-effort PPG estimate. Only a positive algorithm
-result is accepted; zero and the negative failure sentinel are invalid. The most
-recent verified reading is retained and classified as:
+The HRS3300 supplies a best-effort PPG estimate. A result is fresh only when
+a new analysis passes the existing peak-quality gates and returns a positive
+baseline BPM. A positive average retained after a rejected analysis is not a
+new reading. Scheduled publication additionally requires the complete window
+described below; zero and negative sentinels are never readings. The latest
+completed reading is retained and classified as:
 
 - **fresh** for 30 seconds;
 - **stale** for the following 90 seconds, visibly marked with `~` and an age
@@ -60,9 +63,10 @@ recent verified reading is retained and classified as:
 
 This is a display/data-quality improvement, not a claim of clinical accuracy.
 The PPG implementation already averages consecutive valid spectra. ElixirTime
-arms a selected background interval immediately at boot or when it changes in
-Settings; it no longer needs a manually started initial measurement. `Settings
--> Heart rate` is the sole control surface: choose a sampling interval, `Live`,
+arms a selected background interval at boot or when it changes in Settings.
+The first attempt begins after that full interval; Live begins immediately.
+No manually started initial measurement is needed. `Settings -> Heart rate`
+is the sole control surface: choose a sampling interval, `Live`,
 or `Off (hide)`. The latter stops automatic sampling and removes the heart-rate
 row from the Terminal face. There is no foreground heart-rate app or manual
 start action.
@@ -86,8 +90,10 @@ signal, excessive ambient light, and an HRS3300 communication failure. A
 scheduled sample has a 30-second attempt window. Intervals longer than that
 retain their start-to-start cadence; a failed 30-second sample waits for the
 next interval instead of restarting continuously. `Live` deliberately keeps
-sampling until it is changed to another option or Off. Scheduled acquisition in 1.16.14 requires three consecutive analyses
-whose newest spectral peak passed the existing quality gates. Their end times
+sampling until it is changed to another option or Off.
+
+Scheduled acquisition in 1.16.14 requires three consecutive analyses whose
+newest spectral peak passed the existing quality gates. Their end times
 must fit within two seconds. A rejected analysis or sensor failure clears the
 partial window. A retained positive average alone cannot renew a reading.
 Live publishes each fresh baseline estimate and builds a rolling summary.
@@ -115,14 +121,19 @@ on-watch state model and remain outside the current firmware scope.
 
 ## Temporary HR comparison builds
 
-`ELIXIR_HR_STUDY` is a disabled-by-default build option used only while
-comparing the current estimator with the separate `research/ppgv2` branch. It
+`ELIXIR_HR_STUDY` is a disabled-by-default build option for bounded HR
+comparisons. Candidate acquisition studies use the baseline estimator;
+`research/ppgv2` remains a separate, parked experiment. Study telemetry
 does not belong to normal ElixirTime firmware, does not change persisted
 settings, and does not advertise a new service. A study build registers a
 private, encrypted-control GATT service after the desktop connects. Its
-20-byte indication record contains one completed measurement-window outcome:
-accepted BPM or failure reason, PPG mean/range, compact accelerometer/step and
-ambient context, power/mode flags, and a watch tick. It deliberately sends no
+20-byte indication record contains one acquisition-attempt outcome: accepted
+baseline BPM or failure reason, PPG mean/range, compact accelerometer/step and
+ambient context, power/mode flags, and a watch tick. Scheduled acceptance uses
+the completed three-analysis window; Live reports the first fresh estimate
+of an attempt. Neither the display median nor history enters study records.
+Pass the verified study build provenance to the recorder so this policy is
+kept separate from historical first-estimate results. It deliberately sends no
 raw optical samples.
 
 The HR task stores at most 128 such records in RAM. A normal BLE indication
@@ -403,8 +414,9 @@ in registries and clearly commented patches; do not edit generated files.
 The release preparation branch consolidates the corrected baseline and helper
 maintenance onto the product ancestry. `main` remains an independent upstream
 mirror. See [branches](branches.md) and the exact [upstream disposition
-record](elixir-upstream.md); multiple-alarm storage migration, compiler upgrades
-and extra watch faces are deferred.
+record](elixir-upstream.md) and [1.16.14 candidate notes](releases/elixirtime-1.16.14.md).
+Multiple-alarm storage migration, compiler upgrades and extra watch faces are
+deferred.
 
 The normal build uses the baseline estimator with `ELIXIR_HR_STUDY=OFF`,
 Release mode and the recorded GCC 10.3/SDK 15.3 toolchain. Use a fresh output
@@ -412,22 +424,24 @@ directory outside the source checkout so a previous study CMake cache cannot
 affect the release:
 
 ```sh
-release_build="$(mktemp -d /tmp/elixirtime-1.16.13-normal.XXXXXX)"
+release_build="$(mktemp -d /tmp/elixirtime-1.16.14-normal.XXXXXX)"
 ./scripts/elixir-build.sh --profile normal --build-dir "$release_build"
 ./scripts/elixir-release-verify.sh --profile normal \
-  "$release_build/release/pinetime-mcuboot-app-dfu-1.16.13.zip"
+  "$release_build/release/pinetime-mcuboot-app-dfu-1.16.14.zip"
 bash tests/test-release.sh
 ```
 
-For the role-separated private archive, keep provenance and CMakeCache beside
-the application files and pass the recovery directory explicitly:
+For the private archive, keep normal and study profiles in separate
+directories. Each profile holds `elixir-build-provenance.json`, an
+`application/` directory with CMakeCache and application files, and a
+`recovery-build/` directory. Select the exact candidate and pass both roles:
 
 ```sh
-candidate="$HOME/Documents/dev-share/pinetime/firmware/elixirtime-1.16.13-rc1"
+: "${candidate:?Set candidate to the exact private candidate directory}"
 ./scripts/elixir-release-verify.sh --profile normal \
-  --artifacts-dir "$candidate/application" \
-  --recovery-artifacts-dir "$candidate/recovery-build" \
-  "$candidate/application/pinetime-mcuboot-app-dfu-1.16.13.zip"
+  --artifacts-dir "$candidate/normal/application" \
+  --recovery-artifacts-dir "$candidate/normal/recovery-build" \
+  "$candidate/normal/application/pinetime-mcuboot-app-dfu-1.16.14.zip"
 ```
 
 The build/verifier records source and submodule identities, explicit build

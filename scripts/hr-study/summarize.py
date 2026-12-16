@@ -63,7 +63,9 @@ def summary(path: Path) -> dict[str, Any]:
   tick_hz = start.get("watch_tick_hz")
   if accepted and records and isinstance(tick_hz, int) and tick_hz > 0:
     first_tick = int(records[0]["watch_tick"])
-    first_accepted_after_first_record_seconds = round((int(accepted[0]["watch_tick"]) - first_tick) / tick_hz, 3)
+    # Protocol 3 ticks are uint32_t; a bounded capture can cross one wrap.
+    elapsed_ticks = (int(accepted[0]["watch_tick"]) - first_tick) & 0xFFFFFFFF
+    first_accepted_after_first_record_seconds = round(elapsed_ticks / tick_hz, 3)
   accepted_bpms = [int(event["bpm"]) for event in accepted]
   acknowledged_sequences = {
       int(event["sequence"])
